@@ -2,32 +2,57 @@
   description = "A devShell example";
 
   inputs = {
-    nixpkgs.url      = "github:NixOS/nixpkgs/nixos-unstable";
-    fenix.url = "github:nix-community/fenix";
-    flake-utils.url  = "github:numtide/flake-utils";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    crane.url = "github:ipetkov/crane";
+
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    flake-utils.url = "github:numtide/flake-utils";
+    # TODO: can we do this with a buildRustPackage instead? This pulls in an extra
+    # rust toolchain and stuff...
+    selfci = {
+      url = "git+https://radicle.dpc.pw/z2tDzYbAXxTQEKTGFVwiJPajkbeDU.git";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { nixpkgs, fenix, flake-utils, ... }:
+  outputs = { nixpkgs, rust-overlay, flake-utils, crane, selfci, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
-        overlays = [ fenix.overlays.default ];
+        overlays = [ rust-overlay.overlays.default ];
         pkgs = import nixpkgs {
           inherit system overlays;
         };
-        fx = fenix.packages.${system};
-        rust-toolchain = fx.combine [
-          fx.latest.cargo
-          fx.latest.rustc
-          fx.latest.rust-analyzer
-          fx.latest.clippy
-          fx.latest.rustfmt
-          fx.latest.rust-src
-          fx.latest.miri
-        ];
+        craneLib = crane.mkLib pkgs;
         kompari = pkgs.callPackage ./nix/kompari.nix { };
+
+        commonArgs = {
+          strictDeps = true;
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [
+              (craneLib.fileset.commonCargoSources ./.)
+              (pkgs.lib.fileset.fileFilter (f: f.hasExt "snap") ./.)
+              ./README.md
+            ];
+          };
+        };
       in
       with pkgs;
-      {
+      rec {
+        packages.default = craneLib.buildPackage (
+          commonArgs // {
+            cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+          }
+        );
+
+        checks = {
+          linesweeper = packages.default;
+        };
+
         devShells.default = mkShell rec {
           buildInputs = [
             cargo-insta
@@ -36,27 +61,20 @@
             cargo-nextest
             cargo-outdated
             cargo-show-asm
-            libclang
-            libxkbcommon
             kompari
-            stdenv.cc.cc
+            selfci.packages.${system}.default
             taplo
             typst
             tinymist
-            vulkan-loader
-            wayland
-            wayland-protocols
-            xorg.libxcb
           ];
 
           nativeBuildInputs = [
-            rust-toolchain
-            pkgs.rustPlatform.bindgenHook
-            wayland-scanner
+            # Provide nightly in the dev-shell for fuzzing support
+            # TODO: maybe make fuzzing a separate thing
+            rust-bin.nightly.latest.default
           ];
 
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath buildInputs;
-          LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
         };
       }
     );
