@@ -26,7 +26,7 @@
         pkgs = import nixpkgs {
           inherit system overlays;
         };
-        craneLib = crane.mkLib pkgs;
+        craneLib = (crane.mkLib pkgs).overrideToolchain (p: p.rust-bin.stable.latest.default);
         kompari = pkgs.callPackage ./nix/kompari.nix { };
 
         commonArgs = {
@@ -36,21 +36,33 @@
             fileset = pkgs.lib.fileset.unions [
               (craneLib.fileset.commonCargoSources ./.)
               (pkgs.lib.fileset.fileFilter (f: f.hasExt "snap") ./.)
+              (pkgs.lib.fileset.fileFilter (f: f.hasExt "svg") ./.)
               ./README.md
             ];
           };
         };
-      in
-      with pkgs;
-      rec {
-        packages.default = craneLib.buildPackage (
+
+        cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+
+        linesweeper = craneLib.buildPackage (
           commonArgs // {
-            cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+            inherit cargoArtifacts;
           }
         );
 
+        clippy = craneLib.cargoClippy (
+          commonArgs // {
+            inherit cargoArtifacts;
+            cargoClippyExtraArgs = "--all-targets -- --deny warnings";
+          }
+        );
+      in
+      with pkgs;
+      {
+        packages.default = linesweeper;
+
         checks = {
-          linesweeper = packages.default;
+          inherit linesweeper clippy;
         };
 
         devShells.default = mkShell rec {

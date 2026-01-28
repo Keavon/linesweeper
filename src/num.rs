@@ -130,32 +130,3 @@ impl From<f64> for CheapOrderedFloat {
         CheapOrderedFloat(value)
     }
 }
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use proptest::prelude::*;
-
-    // Kind of like Arbitrary, but
-    // - it's a local trait, so we can impl it for whatever we want, and
-    // - it only returns "reasonable" values.
-    pub trait Reasonable {
-        type Strategy: Strategy<Value = Self>;
-        fn reasonable() -> Self::Strategy;
-    }
-
-    impl<S: Reasonable, T: Reasonable> Reasonable for (S, T) {
-        type Strategy = (S::Strategy, T::Strategy);
-
-        fn reasonable() -> Self::Strategy {
-            (S::reasonable(), T::reasonable())
-        }
-    }
-
-    impl Reasonable for f64 {
-        type Strategy = BoxedStrategy<f64>;
-
-        fn reasonable() -> Self::Strategy {
-            (-1e6..1e6).boxed()
-        }
-    }
-}

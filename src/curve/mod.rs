@@ -316,22 +316,6 @@ impl CurveOrder {
     }
 }
 
-fn cubic_from_bez(a0: f64, a1: f64, a2: f64, a3: f64) -> Cubic {
-    let c3 = a3 - 3.0 * a2 + 3.0 * a1 - a0;
-    let c2 = 3.0 * (a2 - 2.0 * a1 + a0);
-    let c1 = 3.0 * (a1 - a0);
-    let c0 = a0;
-    Cubic::new([c0, c1, c2, c3])
-}
-
-fn cubic_from_bez_x(c: CubicBez) -> Cubic {
-    cubic_from_bez(c.p0.x, c.p1.x, c.p2.x, c.p3.x)
-}
-
-fn cubic_from_bez_y(c: CubicBez) -> Cubic {
-    cubic_from_bez(c.p0.y, c.p1.y, c.p2.y, c.p3.y)
-}
-
 /// Find the parameter `t` at which `c` crosses height `y`.
 pub fn solve_t_for_y(c: CubicBez, y: f64) -> f64 {
     debug_assert!(
@@ -1225,9 +1209,26 @@ pub fn intersect_cubics(c0: CubicBez, c1: CubicBez, tolerance: f64, accuracy: f6
 #[doc(hidden)]
 pub mod arbtests {
     use arbitrary::Unstructured;
-    use kurbo::ParamCurve as _;
+    use kurbo::{CubicBez, ParamCurve as _};
+    use polycool::Cubic;
 
-    use super::{cubic_from_bez_x, cubic_from_bez_y, solve_t_for_y};
+    use super::solve_t_for_y;
+
+    fn cubic_from_bez(a0: f64, a1: f64, a2: f64, a3: f64) -> Cubic {
+        let c3 = a3 - 3.0 * a2 + 3.0 * a1 - a0;
+        let c2 = 3.0 * (a2 - 2.0 * a1 + a0);
+        let c1 = 3.0 * (a1 - a0);
+        let c0 = a0;
+        Cubic::new([c0, c1, c2, c3])
+    }
+
+    fn cubic_from_bez_x(c: CubicBez) -> Cubic {
+        cubic_from_bez(c.p0.x, c.p1.x, c.p2.x, c.p3.x)
+    }
+
+    fn cubic_from_bez_y(c: CubicBez) -> Cubic {
+        cubic_from_bez(c.p0.y, c.p1.y, c.p2.y, c.p3.y)
+    }
 
     pub fn solve_for_t(u: &mut Unstructured) -> Result<(), arbitrary::Error> {
         let c = crate::arbitrary::monotonic_bezier(u)?;
