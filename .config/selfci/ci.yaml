@@ -17,7 +17,7 @@ job:
   # - full: Complete clone with all history and objects
   clone-mode: partial
 
-# Merge queue configuration (optional)
+# Merge queue configuration
 mq:
    # Default base branch for merge queue
    base-branch: main
