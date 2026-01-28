@@ -1,5 +1,3 @@
-# SelfCI Configuration
-
 job:
   # This command will be executed for all jobs
   # Use $SELFCI_JOB_NAME env var to determine which job is running
@@ -20,40 +18,40 @@ job:
   clone-mode: partial
 
 # Merge queue configuration (optional)
-# mq:
-#   # Default base branch for merge queue
-#   base-branch: main
-#
-#   # Merge mode: "rebase" or "merge" (default: rebase)
-#   # - rebase: Rebase candidate commits on top of base branch (no merge commit)
-#   # - merge: Create a merge commit
-#   merge-mode: rebase
-#
-#   # MQ hooks - run at different stages of the merge queue process
-#   # Each hook has: command (required), command-prefix (optional, default: ["bash", "-c"])
-#   # Hooks can also be defined in local.yaml (not checked into source control)
-#   # Local hooks override hooks defined here.
-#
-#   # Runs before daemonization with inherited stdio (allows interactive input)
-#   # pre-start:
-#   #   command: 'echo "Pre-start (interactive)"'
-#
-#   # Runs after daemonization with captured output (non-interactive)
-#   # post-start:
-#   #   command: 'echo "Post-start (captured)"'
-#
-#   # Runs before worktrees are created for each candidate
-#   # pre-clone:
-#   #   command: 'echo "Running pre-clone"'
-#
-#   # Runs after worktrees are created, before the job command
-#   # post-clone:
-#   #   command: 'echo "Running post-clone"'
-#
-#   # Runs after check passes, before merging
-#   # pre-merge:
-#   #   command: 'echo "Running pre-merge"'
-#
-#   # Runs after a successful merge
-#   # post-merge:
-#   #   command: 'echo "Merge completed"'
+mq:
+   # Default base branch for merge queue
+   base-branch: main
+
+   # Merge mode: "rebase" or "merge" (default: rebase)
+   # - rebase: Rebase candidate commits on top of base branch (no merge commit)
+   # - merge: Create a merge commit
+   merge-mode: rebase
+
+   # MQ hooks - run at different stages of the merge queue process
+   # Each hook has: command (required), command-prefix (optional, default: ["bash", "-c"])
+   # Hooks can also be defined in local.yaml (not checked into source control)
+   # Local hooks override hooks defined here.
+
+   # Runs before daemonization with inherited stdio (allows interactive input)
+   # pre-start:
+   #   command: 'echo "Pre-start (interactive)"'
+
+   # Runs after daemonization with captured output (non-interactive)
+   # post-start:
+   #   command: 'echo "Post-start (captured)"'
+
+   # Runs before worktrees are created for each candidate
+   # pre-clone:
+   #   command: 'echo "Running pre-clone"'
+
+   # Runs after worktrees are created, before the job command
+   # post-clone:
+   #   command: 'echo "Running post-clone"'
+
+   # Runs after check passes, before merging
+   # pre-merge:
+   #   command: 'echo "Running pre-merge"'
+
+   # Runs after a successful merge
+   # post-merge:
+   #   command: 'echo "Merge completed"'
