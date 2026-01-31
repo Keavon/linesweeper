@@ -36,7 +36,12 @@ fn linebender_segments() -> Segments {
 #[library_benchmark]
 #[bench::bench(setup = linebender_segments)]
 fn just_the_sweep(segs: Segments) {
-    linesweeper::sweep::sweep(&segs, 0.01, |_, _| {});
+    // If we don't collect the events, it seems like nothing gets measured (even
+    // sprinkling black_box around).
+    let mut events = Vec::new();
+    linesweeper::sweep::sweep(&segs, 0.01, |_, ev| {
+        events.push(ev);
+    });
 }
 
 #[library_benchmark]
