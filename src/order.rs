@@ -10,7 +10,7 @@ use crate::{
 /// A cache for curve comparisons, so that each pair of curves needs to be compared at most once.
 #[derive(Clone, Debug)]
 pub struct ComparisonCache {
-    inner: HashMap<(SegIdx, SegIdx), CurveOrder>,
+    inner: HashMap<(SegIdx, SegIdx), (CurveOrder, CurveOrder)>,
     accuracy: f64,
     tolerance: f64,
     y_slop: f64,
@@ -52,23 +52,45 @@ impl ComparisonCache {
     }
 
     /// Compares two segments, returning their order.
-    ///
-    /// TODO: this API will change to something with less cloning
-    pub fn compare_segments(&mut self, segments: &Segments, i: SegIdx, j: SegIdx) -> CurveOrder {
-        if let Some(order) = self.inner.get(&(i, j)) {
-            return order.clone();
+    pub fn compare_segments(
+        &mut self,
+        segments: &Segments,
+        i: SegIdx,
+        j: SegIdx,
+    ) -> &mut CurveOrder {
+        use std::collections::hash_map::Entry;
+
+        let (i, j, flipped) = if i.0 < j.0 {
+            (i, j, false)
+        } else {
+            (j, i, true)
+        };
+
+        match self.inner.entry((i, j)) {
+            Entry::Occupied(o) => {
+                if flipped {
+                    &mut o.into_mut().1
+                } else {
+                    &mut o.into_mut().0
+                }
+            }
+            Entry::Vacant(v) => {
+                let segi = &segments[i];
+                let segj = &segments[j];
+
+                let c0 = segi.to_kurbo_cubic();
+                let c1 = segj.to_kurbo_cubic();
+                let forward = curve::intersect_cubics(c0, c1, self.tolerance, self.accuracy)
+                    .with_y_slop(self.y_slop);
+                let reverse = forward.flip();
+                let v = v.insert((forward, reverse));
+                if flipped {
+                    &mut v.1
+                } else {
+                    &mut v.0
+                }
+            }
         }
-
-        let segi = &segments[i];
-        let segj = &segments[j];
-
-        let c0 = segi.to_kurbo_cubic();
-        let c1 = segj.to_kurbo_cubic();
-        let forward =
-            curve::intersect_cubics(c0, c1, self.tolerance, self.accuracy).with_y_slop(self.y_slop);
-        let reverse = forward.flip();
-        self.inner.insert((j, i), reverse);
-        self.inner.entry((i, j)).insert_entry(forward).get().clone()
     }
 }
 

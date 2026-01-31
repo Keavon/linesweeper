@@ -2,7 +2,7 @@
 //!
 //! This algorithm is documented in `docs/sweep.typ`.
 
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 
 #[cfg(feature = "slow-asserts")]
 use std::ops::DerefMut;
@@ -328,16 +328,16 @@ impl<'segs> Sweeper<'segs> {
         }
     }
 
-    fn compare_segments(&self, i: SegIdx, j: SegIdx) -> CurveOrder {
-        self.comparisons
-            .borrow_mut()
-            .compare_segments(self.segments, i, j)
+    fn compare_segments(&self, i: SegIdx, j: SegIdx) -> RefMut<'_, CurveOrder> {
+        RefMut::map(self.comparisons.borrow_mut(), |c| {
+            c.compare_segments(self.segments, i, j)
+        })
     }
 
-    fn compare_segments_conservatively(&self, i: SegIdx, j: SegIdx) -> CurveOrder {
-        self.conservative_comparisons
-            .borrow_mut()
-            .compare_segments(self.segments, i, j)
+    fn compare_segments_conservatively(&self, i: SegIdx, j: SegIdx) -> RefMut<'_, CurveOrder> {
+        RefMut::map(self.conservative_comparisons.borrow_mut(), |c| {
+            c.compare_segments(self.segments, i, j)
+        })
     }
 
     /// Moves the sweep forward, returning the next sweep line.
@@ -448,8 +448,10 @@ impl<'segs> Sweeper<'segs> {
             // event queue between actual intersections and near-touches? For
             // now, no. We will distinguish them in handle_intersection
 
-            let cmp = self.compare_segments(seg_idx, other_idx);
-            if let Some(touch) = cmp.next_touch_after(y) {
+            let touch = self
+                .compare_segments(seg_idx, other_idx)
+                .next_touch_after(y);
+            if let Some(touch) = touch {
                 let int = match touch {
                     curve::CurveInteraction::Cross(cross_y) => Some((y.max(cross_y), start_idx, j)),
                     curve::CurveInteraction::Touch(touch_y) => {
@@ -498,8 +500,10 @@ impl<'segs> Sweeper<'segs> {
             }
             height_bound = height_bound.min(other.end().y);
 
-            let cmp = self.compare_segments(other_idx, seg_idx);
-            if let Some(touch) = cmp.next_touch_after(y) {
+            let touch = self
+                .compare_segments(other_idx, seg_idx)
+                .next_touch_after(y);
+            if let Some(touch) = touch {
                 let int = match touch {
                     curve::CurveInteraction::Cross(cross_y) => Some((y.max(cross_y), j, start_idx)),
                     curve::CurveInteraction::Touch(touch_y) => {
@@ -654,8 +658,7 @@ impl<'segs> Sweeper<'segs> {
                 }
 
                 let seg_j_idx = seg_j_entry.seg;
-                let cmp = self.compare_segments(left, seg_j_idx);
-                let (_, y1, left_j_order) = cmp.entry_at(self.y);
+                let (_, y1, left_j_order) = self.compare_segments(left, seg_j_idx).entry_at(self.y);
                 if left_j_order == Order::Left {
                     // Because the order isn't transitive, it's possible that
                     // we've been asked to push `seg_j` to the right of `right`,
@@ -664,8 +667,8 @@ impl<'segs> Sweeper<'segs> {
                     // a bad ordering between `left` and `right`, because that
                     // would imply an ordering cycle
                     // (`left` < `seg_j` < `right` < `left`).
-                    let j_cmp = self.compare_segments(seg_j_idx, right);
-                    let (_, y2, j_right_order) = j_cmp.entry_at(self.y);
+                    let (_, y2, j_right_order) =
+                        self.compare_segments(seg_j_idx, right).entry_at(self.y);
                     if j_right_order == Order::Left {
                         self.events.push(IntersectionEvent {
                             y: y1.min(y2),
@@ -1017,15 +1020,19 @@ impl<'segs> Sweeper<'segs> {
                 // `i - 1`.
                 let seg_idx = self.line.seg(end_idx - 1);
                 let next_seg_idx = self.line.seg(i);
-                let strong_cmp = self.compare_segments_conservatively(seg_idx, next_seg_idx);
-                if strong_cmp.order_at(self.y) == Order::Left {
+                let strong_order = self
+                    .compare_segments_conservatively(seg_idx, next_seg_idx)
+                    .order_at(self.y);
+                if strong_order == Order::Left {
                     break;
                 } else {
                     // TODO: re-enable this (and below) once our strong
                     // comparisons are implemented properly with minkowski sums
                     //debug_assert_eq!(strong_cmp.order_at(self.y), Order::Ish);
-                    let cmp = self.compare_segments(seg_idx, next_seg_idx);
-                    if cmp.order_at(self.y) != Order::Left {
+                    let order = self
+                        .compare_segments(seg_idx, next_seg_idx)
+                        .order_at(self.y);
+                    if order != Order::Left {
                         for j in end_idx..=i {
                             self.line.segs[j].in_changed_interval = true;
                             self.line.segs[j].set_old_idx_if_unset(j);
@@ -1041,13 +1048,17 @@ impl<'segs> Sweeper<'segs> {
                 // Note that start_idx is mutated in the loop, so this points to the segment
                 // that we most recently added to the changed interval.
                 let seg_idx = self.line.seg(start_idx);
-                let strong_cmp = self.compare_segments_conservatively(prev_seg_idx, seg_idx);
-                if strong_cmp.order_at(self.y) == Order::Left {
+                let strong_order = self
+                    .compare_segments_conservatively(prev_seg_idx, seg_idx)
+                    .order_at(self.y);
+                if strong_order == Order::Left {
                     break;
                 } else {
                     //debug_assert_eq!(strong_cmp.order_at(self.y), Order::Ish);
-                    let cmp = self.compare_segments(prev_seg_idx, seg_idx);
-                    if cmp.order_at(self.y) != Order::Left {
+                    let order = self
+                        .compare_segments(prev_seg_idx, seg_idx)
+                        .order_at(self.y);
+                    if order != Order::Left {
                         for j in i..start_idx {
                             self.line.segs[j].in_changed_interval = true;
                             self.line.segs[j].set_old_idx_if_unset(j);
@@ -1310,11 +1321,6 @@ impl<'segs> SweepLine<'_, '_, 'segs> {
     /// Get the line segment at position `idx` in the new order.
     pub(crate) fn line_entry(&self, idx: usize) -> Option<&SegmentOrderEntry> {
         self.state.line.segs.get(idx)
-    }
-
-    /// Compares two curves, returning their horizontal order.
-    pub fn compare_segments(&self, i: SegIdx, j: SegIdx) -> CurveOrder {
-        self.state.compare_segments(i, j)
     }
 
     /// Returns an iterator over the segments in `range`, according to the "old"

@@ -76,6 +76,7 @@
             cargo-show-asm
             gungraun-runner
             kompari
+            rust-analyzer
             selfci.packages.${system}.default
             taplo
             typst
