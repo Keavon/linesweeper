@@ -28,6 +28,7 @@
         };
         craneLib = (crane.mkLib pkgs).overrideToolchain (p: p.rust-bin.stable.latest.default);
         kompari = pkgs.callPackage ./nix/kompari.nix { };
+        gungraun-runner = pkgs.callPackage ./nix/gungraun-runner.nix { };
 
         commonArgs = {
           strictDeps = true;
@@ -73,11 +74,13 @@
             cargo-nextest
             cargo-outdated
             cargo-show-asm
+            gungraun-runner
             kompari
             selfci.packages.${system}.default
             taplo
             typst
             tinymist
+            valgrind
           ];
 
           nativeBuildInputs = [

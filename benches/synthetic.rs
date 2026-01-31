@@ -82,7 +82,7 @@ fn xor(c: &mut Criterion) {
             .collect()
     };
     let mut group = c.benchmark_group("checkerboard: xor");
-    for size in [10, 100, 500] {
+    for size in [10, 100, 200] {
         let (contours_even, contours_odd) = checkerboard(size);
         let path_even = to_bez(&contours_even);
         let path_odd = to_bez(&contours_odd);

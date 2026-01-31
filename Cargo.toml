@@ -38,6 +38,7 @@ clap = { version = "4.5.1", features = ["derive"] }
 criterion = "0.5.1"
 glam = "0.29.0"
 glob = "0.3.2"
+gungraun = "0.17.0"
 i_overlay = "1.9.4"
 insta = { version = "1.41.1", features = ["serde", "ron"] }
 kompari = { git = "https://github.com/linebender/kompari" }
@@ -53,6 +54,13 @@ usvg = { version = "0.44.0", default-features = false }
 
 [profile.dev.package."*"]
 opt-level = 2
+
+[profile.bench]
+debug = true
+strip = false
+
+[lib]
+bench = false
 
 [[bench]]
 name = "linebender_logo"
