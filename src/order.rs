@@ -1,6 +1,6 @@
 //! Curve order comparisons, with caching.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::{
     curve::{self, CurveOrder},
@@ -10,7 +10,7 @@ use crate::{
 /// A cache for curve comparisons, so that each pair of curves needs to be compared at most once.
 #[derive(Clone, Debug)]
 pub struct ComparisonCache {
-    inner: HashMap<(SegIdx, SegIdx), (CurveOrder, CurveOrder)>,
+    inner: FxHashMap<(SegIdx, SegIdx), (CurveOrder, CurveOrder)>,
     accuracy: f64,
     tolerance: f64,
     y_slop: f64,
@@ -27,7 +27,7 @@ impl ComparisonCache {
     /// less than `tolerance / 2.0` apart then we'll give then an "ish" order.
     pub fn new(tolerance: f64, accuracy: f64) -> Self {
         ComparisonCache {
-            inner: HashMap::new(),
+            inner: FxHashMap::default(),
             accuracy,
             tolerance,
             y_slop: tolerance,
@@ -44,7 +44,7 @@ impl ComparisonCache {
     /// less than `tolerance / 2.0` apart then we'll give then an "ish" order.
     pub fn new_without_y_slop(tolerance: f64, accuracy: f64) -> Self {
         ComparisonCache {
-            inner: HashMap::new(),
+            inner: FxHashMap::default(),
             accuracy,
             tolerance,
             y_slop: 0.0,

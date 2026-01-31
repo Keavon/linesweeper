@@ -784,6 +784,7 @@ dependencies = [
  "path-bool",
  "polycool",
  "proptest",
+ "rustc-hash",
  "serde",
  "skrifa",
  "smallvec",
