@@ -4,6 +4,7 @@ use kurbo::{
     common::solve_cubic, Affine, CubicBez, Line, ParamCurve, PathSeg, Point, QuadBez, Shape, Vec2,
 };
 use polycool::Cubic;
+use smallvec::SmallVec;
 
 mod split_quad;
 pub(crate) mod transverse;
@@ -57,7 +58,7 @@ impl CurveOrderEntry {
 #[derive(Clone, Debug)]
 pub struct CurveOrder {
     start: f64,
-    cmps: Vec<CurveOrderEntry>,
+    cmps: SmallVec<[CurveOrderEntry; 3]>,
 }
 
 /// An iterator over intervals in a [`CurveOrder`].
@@ -91,7 +92,7 @@ impl CurveOrder {
     fn new(start: f64) -> Self {
         CurveOrder {
             start,
-            cmps: Vec::new(),
+            cmps: SmallVec::new(),
         }
     }
 
@@ -213,7 +214,7 @@ impl CurveOrder {
             return self;
         }
 
-        let mut ret = Vec::new();
+        let mut ret = SmallVec::new();
 
         // unwrap: cmps is always non-empty
         let last_end = self.cmps.last().unwrap().end;
@@ -245,7 +246,10 @@ impl CurveOrder {
             }
         }
 
-        if ret.last().is_none_or(|last| last.end != last_end) {
+        if ret
+            .last()
+            .is_none_or(|last: &CurveOrderEntry| last.end != last_end)
+        {
             ret.push(CurveOrderEntry {
                 end: last_end,
                 order: Order::Ish,
@@ -1365,10 +1369,12 @@ mod test {
     fn y_slop_single_seg() {
         let order = CurveOrder {
             start: 0.0,
-            cmps: vec![CurveOrderEntry {
+            cmps: [CurveOrderEntry {
                 end: 1.0,
                 order: Order::Right,
-            }],
+            }]
+            .into_iter()
+            .collect(),
         };
 
         assert_eq!(order.clone().with_y_slop(0.5).cmps, order.cmps);
@@ -1378,10 +1384,12 @@ mod test {
     fn y_slop_no_height() {
         let order = CurveOrder {
             start: 1.0,
-            cmps: vec![CurveOrderEntry {
+            cmps: [CurveOrderEntry {
                 end: 1.0,
                 order: Order::Right,
-            }],
+            }]
+            .into_iter()
+            .collect(),
         };
 
         assert_eq!(order.clone().with_y_slop(0.5).cmps, order.cmps);
@@ -1405,8 +1413,8 @@ mod test {
         let order = intersect_cubics(c0, c1, 0.25, 0.125);
         assert_eq!(order.start, 1.0);
         assert_eq!(
-            order.cmps,
-            vec![CurveOrderEntry {
+            &order.cmps[..],
+            &[CurveOrderEntry {
                 end: 1.0,
                 order: Order::Left
             }]
@@ -1421,8 +1429,8 @@ mod test {
         let order = intersect_cubics(c0, c1, 0.25, 0.125);
         assert_eq!(order.start, 1.0);
         assert_eq!(
-            order.cmps,
-            vec![CurveOrderEntry {
+            &order.cmps[..],
+            &[CurveOrderEntry {
                 end: 1.0,
                 order: Order::Left
             }]
@@ -1437,8 +1445,8 @@ mod test {
         let order = intersect_cubics(c0, c1, 0.25, 0.125);
         assert_eq!(order.start, 1.0);
         assert_eq!(
-            order.cmps,
-            vec![CurveOrderEntry {
+            &order.cmps[..],
+            &[CurveOrderEntry {
                 end: 1.0,
                 order: Order::Ish
             }]

@@ -786,6 +786,7 @@ dependencies = [
  "proptest",
  "serde",
  "skrifa",
+ "smallvec",
  "svg",
  "tiny-skia",
  "usvg",
