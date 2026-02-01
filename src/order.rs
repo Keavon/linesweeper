@@ -78,10 +78,19 @@ impl ComparisonCache {
                 let segi = &segments[i];
                 let segj = &segments[j];
 
-                let c0 = segi.to_kurbo_cubic();
-                let c1 = segj.to_kurbo_cubic();
-                let forward = curve::intersect_cubics(c0, c1, self.tolerance, self.accuracy)
-                    .with_y_slop(self.y_slop);
+                let forward =
+                    if let (Some(l0), Some(l1)) = (segi.as_kurbo_line(), segj.as_kurbo_line()) {
+                        curve::line::intersect_lines(l0, l1, self.tolerance)
+                    } else {
+                        let c0 = segi.to_kurbo_cubic();
+                        let c1 = segj.to_kurbo_cubic();
+                        curve::intersect_cubics(c0, c1, self.tolerance, self.accuracy)
+                            .with_y_slop(self.y_slop)
+                    };
+                debug_assert_eq!(
+                    forward.iter().last().unwrap().1,
+                    segi.end().y.min(segj.end().y)
+                );
                 let reverse = forward.flip();
                 let v = v.insert((forward, reverse));
                 if flipped {

@@ -301,6 +301,14 @@ impl Segment {
         matches!(self.inner, SegmentInner::Line { .. })
     }
 
+    /// If this segment is a line, returns it.
+    pub fn as_kurbo_line(&self) -> Option<kurbo::Line> {
+        match self.inner {
+            SegmentInner::Line { p0, p1 } => Some(kurbo::Line::new(p0.to_kurbo(), p1.to_kurbo())),
+            _ => None,
+        }
+    }
+
     /// A crude lower bound on our minimum horizontal position.
     pub fn min_x(&self) -> f64 {
         match self.inner {

@@ -6,6 +6,7 @@ use kurbo::{
 use polycool::Cubic;
 use smallvec::SmallVec;
 
+pub mod line;
 mod split_quad;
 pub(crate) mod transverse;
 
