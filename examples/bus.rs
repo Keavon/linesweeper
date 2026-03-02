@@ -47,6 +47,23 @@ impl WindingNumber for Windings {
             },
         }
     }
+
+    fn of_tag(&self, tag: Self::Tag) -> Self {
+        match tag {
+            Tag::Main => Self {
+                main: self.main,
+                ..Default::default()
+            },
+            Tag::Cutout => Self {
+                cutout: self.cutout,
+                ..Default::default()
+            },
+            Tag::Modifier => Self {
+                modifier: self.modifier,
+                ..Default::default()
+            },
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

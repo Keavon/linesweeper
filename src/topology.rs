@@ -45,6 +45,9 @@ pub trait WindingNumber:
 
     /// What is the winding number of a simple curve with tag `tag`?
     fn single(tag: Self::Tag, positive: bool) -> Self;
+
+    /// What if we restrict this winding number to only look at the set with tag `tag`?
+    fn of_tag(&self, tag: Self::Tag) -> Self;
 }
 
 /// Winding numbers for binary set operations.
@@ -74,6 +77,20 @@ impl WindingNumber for BinaryWindingNumber {
             Self {
                 shape_a: 0,
                 shape_b: sign,
+            }
+        }
+    }
+
+    fn of_tag(&self, tag: bool) -> Self {
+        if tag {
+            Self {
+                shape_a: self.shape_a,
+                shape_b: 0,
+            }
+        } else {
+            Self {
+                shape_a: 0,
+                shape_b: self.shape_b,
             }
         }
     }
@@ -111,6 +128,10 @@ impl WindingNumber for i32 {
         } else {
             -1
         }
+    }
+
+    fn of_tag(&self, _tag: ()) -> Self {
+        *self
     }
 }
 
@@ -910,6 +931,29 @@ impl<W: WindingNumber> Topology<W> {
         &self.points[self.point_idx[idx]]
     }
 
+    /// Checks whether two of the input sets to this topology are disjoint.
+    ///
+    /// If the two input sets intersect at a vertex (but not along an edge),
+    /// they are considered disjoint. Also, the disjointness is tested after
+    /// some topological simplification, and so it might not "see" thin spikes.
+    ///
+    /// The result of this method is not guaranteed to agree with the output
+    /// of [`Topology::contours`] because there are approximations involved.
+    /// For example, we might return `true` even when the contours are just
+    /// barely overlapping.
+    pub fn is_disjoint_tags(&self, tag1: W::Tag, tag2: W::Tag) -> bool {
+        self.winding.indices().all(|out_idx| {
+            let w = &self.winding[out_idx];
+
+            let zero = |tag, w: &HalfSegmentWindingNumbers<W>| {
+                w.clockwise.of_tag(tag) == Default::default()
+                    && w.counter_clockwise.of_tag(tag) == Default::default()
+            };
+
+            zero(tag1, w) || zero(tag2, w)
+        })
+    }
+
     /// The segments in `segs` form a closed path, and each one is the ending half
     /// of its segment.
     ///
@@ -1622,6 +1666,20 @@ impl Topology<BinaryWindingNumber> {
     ) -> Result<Self, NonClosedPath> {
         Self::from_paths([(set_a, true), (set_b, false)], eps)
     }
+
+    /// Checks whether the two input sets to this topology are disjoint.
+    ///
+    /// If the two input sets intersect at a vertex (but not along an edge),
+    /// they are considered disjoint. Also, the disjointness is tested after
+    /// some topological simplification, and so it might not "see" thin spikes.
+    ///
+    /// The result of this method is not guaranteed to agree with the output
+    /// of [`Topology::contours`] because there are approximations involved.
+    /// For example, we might return `true` even when the contours are just
+    /// barely overlapping.
+    pub fn is_disjoint(&self) -> bool {
+        self.is_disjoint_tags(true, false)
+    }
 }
 
 /// One direction of a `ScanLineOrder`.
@@ -2210,6 +2268,25 @@ mod tests {
 
         dbg!(&top.segments.split_from_predecessor);
         insta::assert_ron_snapshot!((top, contours));
+    }
+
+    #[test]
+    fn disjoint() {
+        let s1 = [[p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)]];
+        let s2 = [[p(2.0, 0.0), p(3.0, 0.0), p(3.0, 1.0), p(2.0, 1.0)]];
+        assert!(Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint());
+
+        // These touch at a corner: still disjoint.
+        let s2 = [[p(1.0, 0.0), p(3.0, 0.0), p(3.0, 1.0), p(2.0, 1.0)]];
+        assert!(Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint());
+
+        // These touch on an edge: not disjoint.
+        let s2 = [[p(1.0, 0.0), p(3.0, 0.0), p(3.0, 1.0), p(1.0, 1.0)]];
+        assert!(!Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint());
+
+        // These overlap fully.
+        let s2 = [[p(0.5, 0.5), p(1.5, 0.5), p(1.5, 1.5), p(0.5, 1.5)]];
+        assert!(!Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint());
     }
 
     // Checks that all output segments intersect one another only at endpoints.
