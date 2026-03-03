@@ -954,6 +954,80 @@ impl<W: WindingNumber> Topology<W> {
         })
     }
 
+    /// Returns an iterator over all output segments from the given set.
+    ///
+    /// Note that this includes segments that were merged because they were coincident with something else.
+    fn out_segments_of(&self, tag: W::Tag) -> impl Iterator<Item = OutputSegIdx> + use<'_, W> {
+        self.orig_seg
+            .indices()
+            .filter(move |&i| self.tag[self.orig_seg[i]] == tag)
+    }
+
+    /// Checks whether one of the input sets has a "normal" boundary.
+    ///
+    /// We say the boundary is "normal" if the winding number just to the left
+    /// of the boundary is always 1.
+    ///
+    /// For example, this set (traced out by two disjoint contours) has a normal
+    /// boundary:
+    ///
+    /// ```text
+    ///   ╭───<───╮
+    ///   │xxxxxxx│
+    ///   │xxxxxxx│  ╭───<───╮
+    ///   ╰───>───╯  │xxxxxxx│
+    ///              │xxxxxxx│
+    ///              ╰───>───╯
+    /// ```
+    ///
+    /// This example does not have a normal boundary, because one of the contours
+    /// goes the wrong way (and so its winding numbers are -1, not 1).
+    ///
+    /// ```text
+    ///   ╭───<───╮
+    ///   │xxxxxxx│
+    ///   │xxxxxxx│  ╭───>───╮
+    ///   ╰───>───╯  │xxxxxxx│
+    ///              │xxxxxxx│
+    ///              ╰───<───╯
+    /// ```
+    ///
+    /// This example does not have a normal boundary, because it has some places with
+    /// a winding number of 2.
+    ///
+    /// ```text
+    ///   ╭───<───╮
+    ///   │xxxxxxx│
+    ///   │xxxxx╭───>───╮
+    ///   ╰───>─│─╯xxxxx│
+    ///         │xxxxxxx│
+    ///         ╰───<───╯
+    /// ```
+    ///
+    /// Up to precision issues, the output of [`Topology::contours`] will
+    /// have a normal boundary, so `has_normal_contours` is a reasonable proxy
+    /// for checking whether an input set will be passed through unchanged by
+    /// `Topology::contours`. For example, suppose you're trying to compute the
+    /// difference between set `a` and set `b`. If [`Topology::is_disjoint`]
+    /// says that the two sets are disjoint and `has_normal_contours` returns
+    /// `true`, you can decide that the intersection is just `a`. This isn't
+    /// a hard guarantee that `Topology::contours` will return `a` exactly:
+    /// it probably won't, because of perturbations and ordering changes.
+    pub fn has_normal_contours(&self, tag: W::Tag) -> bool {
+        self.out_segments_of(tag).all(|out_idx| {
+            let w = &self.winding[out_idx];
+
+            // Find the winding number to the left, as we walk in the original
+            // orientation.
+            let w = if self.positively_oriented[out_idx] {
+                &w.counter_clockwise
+            } else {
+                &w.clockwise
+            };
+            w.of_tag(tag) == W::single(tag, true)
+        })
+    }
+
     /// The segments in `segs` form a closed path, and each one is the ending half
     /// of its segment.
     ///
@@ -2287,6 +2361,42 @@ mod tests {
         // These overlap fully.
         let s2 = [[p(0.5, 0.5), p(1.5, 0.5), p(1.5, 1.5), p(0.5, 1.5)]];
         assert!(!Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint());
+    }
+
+    #[test]
+    fn normal_contours() {
+        let s = [[p(0.0, 0.0), p(0.0, 1.0), p(1.0, 1.0), p(1.0, 0.0)]];
+        assert!(Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(true));
+
+        // This one goes the wrong way around.
+        let s = [[p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)]];
+        assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(true));
+
+        let s = [
+            [p(0.0, 0.0), p(0.0, 4.0), p(4.0, 4.0), p(4.0, 0.0)],
+            [p(1.0, 1.0), p(2.0, 1.0), p(2.0, 2.0), p(1.0, 2.0)],
+        ];
+        assert!(Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(true));
+
+        let s = [
+            [p(0.0, 0.0), p(0.0, 4.0), p(4.0, 4.0), p(4.0, 0.0)],
+            [p(1.0, 1.0), p(2.0, 1.0), p(2.0, 2.0), p(1.0, 2.0)],
+        ];
+        assert!(Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(true));
+
+        // The inner contour goes the wrong way
+        let s = [
+            [p(0.0, 0.0), p(0.0, 4.0), p(4.0, 4.0), p(4.0, 0.0)],
+            [p(1.0, 1.0), p(1.0, 2.0), p(2.0, 2.0), p(2.0, 1.0)],
+        ];
+        assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(true));
+
+        // Overlapping squares
+        let s = [
+            [p(0.0, 0.0), p(0.0, 1.0), p(1.0, 1.0), p(1.0, 0.0)],
+            [p(0.5, 0.5), p(0.5, 1.5), p(1.5, 1.5), p(1.5, 0.5)],
+        ];
+        assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(true));
     }
 
     // Checks that all output segments intersect one another only at endpoints.
