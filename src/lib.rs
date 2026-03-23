@@ -42,6 +42,16 @@ pub enum FillRule {
     NonZero,
 }
 
+impl FillRule {
+    /// According to this fill rule, is the winding number inside the shape?
+    pub fn is_inside(self, winding: i32) -> bool {
+        match self {
+            FillRule::EvenOdd => winding % 2 != 0,
+            FillRule::NonZero => winding != 0,
+        }
+    }
+}
+
 /// Binary operations between sets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum BinaryOp {

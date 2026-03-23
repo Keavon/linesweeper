@@ -16,6 +16,7 @@ use crate::{
     sweep::{
         SegmentsConnectedAtX, SweepLineBuffers, SweepLineRange, SweepLineRangeBuffers, Sweeper,
     },
+    FillRule,
 };
 
 /// An abstraction over winding numbers.
@@ -933,6 +934,9 @@ impl<W: WindingNumber> Topology<W> {
 
     /// Checks whether two of the input sets to this topology are disjoint.
     ///
+    /// The `inside1` and `inside2` callbacks test whether a winding number
+    /// is inside the first set or inside the second set, respectively.
+    ///
     /// If the two input sets intersect at a vertex (but not along an edge),
     /// they are considered disjoint. Also, the disjointness is tested after
     /// some topological simplification, and so it might not "see" thin spikes.
@@ -941,16 +945,18 @@ impl<W: WindingNumber> Topology<W> {
     /// of [`Topology::contours`] because there are approximations involved.
     /// For example, we might return `true` even when the contours are just
     /// barely overlapping.
-    pub fn is_disjoint_tags(&self, tag1: W::Tag, tag2: W::Tag) -> bool {
+    pub fn is_disjoint_tags(
+        &self,
+        inside1: impl Fn(&W) -> bool,
+        inside2: impl Fn(&W) -> bool,
+    ) -> bool {
         self.winding.indices().all(|out_idx| {
             let w = &self.winding[out_idx];
 
-            let zero = |tag, w: &HalfSegmentWindingNumbers<W>| {
-                w.clockwise.of_tag(tag) == Default::default()
-                    && w.counter_clockwise.of_tag(tag) == Default::default()
-            };
-
-            zero(tag1, w) || zero(tag2, w)
+            let touches1 = inside1(&w.clockwise) || inside1(&w.counter_clockwise);
+            let touches2 = inside2(&w.clockwise) || inside2(&w.counter_clockwise);
+            dbg!(touches1, touches2);
+            !(touches1 && touches2)
         })
     }
 
@@ -1751,8 +1757,11 @@ impl Topology<BinaryWindingNumber> {
     /// of [`Topology::contours`] because there are approximations involved.
     /// For example, we might return `true` even when the contours are just
     /// barely overlapping.
-    pub fn is_disjoint(&self) -> bool {
-        self.is_disjoint_tags(true, false)
+    pub fn is_disjoint(&self, fill_rule: FillRule) -> bool {
+        self.is_disjoint_tags(
+            |w| fill_rule.is_inside(w.shape_a),
+            |w| fill_rule.is_inside(w.shape_b),
+        )
     }
 }
 
@@ -2130,7 +2139,7 @@ mod tests {
         perturbation::{
             f64_perturbation, perturbation, realize_perturbation, F64Perturbation, Perturbation,
         },
-        SegIdx,
+        FillRule, SegIdx,
     };
 
     use super::Topology;
@@ -2348,19 +2357,28 @@ mod tests {
     fn disjoint() {
         let s1 = [[p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)]];
         let s2 = [[p(2.0, 0.0), p(3.0, 0.0), p(3.0, 1.0), p(2.0, 1.0)]];
-        assert!(Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint());
+        assert!(Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint(FillRule::EvenOdd));
 
         // These touch at a corner: still disjoint.
         let s2 = [[p(1.0, 0.0), p(3.0, 0.0), p(3.0, 1.0), p(2.0, 1.0)]];
-        assert!(Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint());
+        assert!(Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint(FillRule::EvenOdd));
 
         // These touch on an edge: not disjoint.
         let s2 = [[p(1.0, 0.0), p(3.0, 0.0), p(3.0, 1.0), p(1.0, 1.0)]];
-        assert!(!Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint());
+        assert!(!Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint(FillRule::EvenOdd));
 
         // These overlap fully.
         let s2 = [[p(0.5, 0.5), p(1.5, 0.5), p(1.5, 1.5), p(0.5, 1.5)]];
-        assert!(!Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint());
+        assert!(!Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint(FillRule::EvenOdd));
+
+        // The second set is repeated, so according to the EvenOdd fill rule it's empty.
+        // Note that we make the second set completely contain the first for this test,
+        // because we don't really specify what happens exactly at the doubled-up lines.
+        let s2 = [
+            [p(-0.5, -0.5), p(1.5, -0.5), p(1.5, 1.5), p(-0.5, 1.5)],
+            [p(-0.5, -0.5), p(1.5, -0.5), p(1.5, 1.5), p(-0.5, 1.5)],
+        ];
+        assert!(Topology::from_polylines_binary(s1, s2, 1e-5).is_disjoint(FillRule::EvenOdd));
     }
 
     #[test]
