@@ -5,10 +5,10 @@ expression: top
 Topology(
   eps: 0.01,
   tag: [
-    true,
-    true,
-    true,
-    true,
+    A,
+    A,
+    A,
+    A,
   ],
   open_segs: [
     [],

@@ -64,35 +64,45 @@ pub struct BinaryWindingNumber {
     pub shape_b: i32,
 }
 
+/// A tag for binary set operations, where we call the two options
+/// "set a" and "set b".
+#[cfg_attr(test, derive(serde::Serialize))]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Default)]
+pub enum OneOfTwo {
+    /// The tag for "set a".
+    #[default]
+    A,
+    /// The tag for "set b".
+    B,
+}
+
 impl WindingNumber for BinaryWindingNumber {
-    type Tag = bool;
+    type Tag = OneOfTwo;
 
     fn single(tag: Self::Tag, positive: bool) -> Self {
         let sign = if positive { 1 } else { -1 };
-        if tag {
-            Self {
+        match tag {
+            OneOfTwo::A => Self {
                 shape_a: sign,
                 shape_b: 0,
-            }
-        } else {
-            Self {
+            },
+            OneOfTwo::B => Self {
                 shape_a: 0,
                 shape_b: sign,
-            }
+            },
         }
     }
 
-    fn of_tag(&self, tag: bool) -> Self {
-        if tag {
-            Self {
+    fn of_tag(&self, tag: OneOfTwo) -> Self {
+        match tag {
+            OneOfTwo::A => Self {
                 shape_a: self.shape_a,
                 shape_b: 0,
-            }
-        } else {
-            Self {
+            },
+            OneOfTwo::B => Self {
                 shape_a: 0,
                 shape_b: self.shape_b,
-            }
+            },
         }
     }
 }
@@ -1730,9 +1740,9 @@ impl Topology<BinaryWindingNumber> {
         let mut segments = Segments::default();
         let mut shape_a = Vec::new();
         segments.add_closed_polylines(set_a);
-        shape_a.resize(segments.len(), true);
+        shape_a.resize(segments.len(), OneOfTwo::A);
         segments.add_closed_polylines(set_b);
-        shape_a.resize(segments.len(), false);
+        shape_a.resize(segments.len(), OneOfTwo::B);
         Self::from_segments(segments, SegVec::from_vec(shape_a), eps)
     }
 
@@ -1744,7 +1754,7 @@ impl Topology<BinaryWindingNumber> {
         set_b: &BezPath,
         eps: f64,
     ) -> Result<Self, NonClosedPath> {
-        Self::from_paths([(set_a, true), (set_b, false)], eps)
+        Self::from_paths([(set_a, OneOfTwo::A), (set_b, OneOfTwo::B)], eps)
     }
 
     /// Checks whether the two input sets to this topology are disjoint.
@@ -2142,7 +2152,7 @@ mod tests {
         FillRule, SegIdx,
     };
 
-    use super::Topology;
+    use super::{OneOfTwo, Topology};
 
     fn p(x: f64, y: f64) -> Point {
         Point::new(x, y)
@@ -2384,37 +2394,37 @@ mod tests {
     #[test]
     fn normal_contours() {
         let s = [[p(0.0, 0.0), p(0.0, 1.0), p(1.0, 1.0), p(1.0, 0.0)]];
-        assert!(Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(true));
+        assert!(Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
 
         // This one goes the wrong way around.
         let s = [[p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)]];
-        assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(true));
+        assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
 
         let s = [
             [p(0.0, 0.0), p(0.0, 4.0), p(4.0, 4.0), p(4.0, 0.0)],
             [p(1.0, 1.0), p(2.0, 1.0), p(2.0, 2.0), p(1.0, 2.0)],
         ];
-        assert!(Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(true));
+        assert!(Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
 
         let s = [
             [p(0.0, 0.0), p(0.0, 4.0), p(4.0, 4.0), p(4.0, 0.0)],
             [p(1.0, 1.0), p(2.0, 1.0), p(2.0, 2.0), p(1.0, 2.0)],
         ];
-        assert!(Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(true));
+        assert!(Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
 
         // The inner contour goes the wrong way
         let s = [
             [p(0.0, 0.0), p(0.0, 4.0), p(4.0, 4.0), p(4.0, 0.0)],
             [p(1.0, 1.0), p(1.0, 2.0), p(2.0, 2.0), p(2.0, 1.0)],
         ];
-        assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(true));
+        assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
 
         // Overlapping squares
         let s = [
             [p(0.0, 0.0), p(0.0, 1.0), p(1.0, 1.0), p(1.0, 0.0)],
             [p(0.5, 0.5), p(0.5, 1.5), p(1.5, 1.5), p(1.5, 0.5)],
         ];
-        assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(true));
+        assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
     }
 
     // Checks that all output segments intersect one another only at endpoints.
