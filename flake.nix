@@ -43,17 +43,19 @@
           };
         };
 
-        cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+        mkArtifacts = extraArgs: craneLib.buildDepsOnly (commonArgs // extraArgs);
 
-        linesweeper = craneLib.buildPackage (
+        linesweeperArgs = extraArgs: craneLib.buildPackage (
           commonArgs // {
-            inherit cargoArtifacts;
-          }
+            cargoArtifacts = (mkArtifacts extraArgs);
+          } // extraArgs
         );
+
+        linesweeper = linesweeperArgs {};
 
         clippy = craneLib.cargoClippy (
           commonArgs // {
-            inherit cargoArtifacts;
+            cargoArtifacts = mkArtifacts {};
             cargoClippyExtraArgs = "--all-targets -- --deny warnings";
           }
         );
@@ -64,6 +66,7 @@
 
         checks = {
           inherit linesweeper clippy;
+          slowAsserts = linesweeperArgs { cargoExtraArgs = "--features slow-asserts"; };
         };
 
         devShells.default = mkShell rec {
