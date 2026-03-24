@@ -2,3 +2,4 @@
 docs/sweep.pdf
 **/*.svg
 result
+.config/selfci/local.yaml
