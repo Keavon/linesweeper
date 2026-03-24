@@ -9,10 +9,11 @@
 
 use std::collections::BinaryHeap;
 
-use kurbo::{BezPath, CubicBez};
+use kurbo::{BezPath, CubicBez, ParamCurve};
 
 use crate::{
     curve::{
+        solve_t_for_y,
         transverse::{transversal_after, transversal_before},
         y_subsegment, EstParab, Order,
     },
@@ -239,6 +240,52 @@ pub struct PositionedOutputSeg {
     /// part can only be a single contiguous interval: this stores the index
     /// of the unperturbed part within `path.segments()`.
     pub copied_idx: Option<usize>,
+}
+
+impl PositionedOutputSeg {
+    pub fn from_line(ell: impl Into<kurbo::Line>) -> Self {
+        let mut path = BezPath::with_capacity(2);
+        let ell = ell.into();
+        path.move_to(ell.p0);
+        path.line_to(ell.p1);
+        PositionedOutputSeg {
+            path,
+            copied_idx: Some(0),
+        }
+    }
+
+    /// Creates an output segment from a cubic, truncated and perturbed at the endpoints.
+    ///
+    /// The cubic is assumed to be monotonic in `y`. We assume that `p0.y < p3.y`, and
+    /// both must be in the `y`-range of the cubic. The cubic is truncated to be between
+    /// the heights `p0.y` and `p3.y`, and then perturbed horizontally so that it starts
+    /// exactly and at `p0` and ends exactly at `p1`.
+    pub fn from_cubic(c: kurbo::CubicBez, p0: kurbo::Point, p3: kurbo::Point) -> Self {
+        debug_assert!(p0.y >= c.p0.y);
+        debug_assert!(p3.y <= c.p3.y);
+        debug_assert!(p0.y < p3.y);
+
+        let t0 = solve_t_for_y(c, p0.y);
+        let t3 = solve_t_for_y(c, p3.y);
+        let mut c = c.subsegment(t0..t3);
+
+        let dx0 = p0.x - c.p0.x;
+        let dx3 = p3.x - c.p3.x;
+
+        let s1 = ((c.p1.y - p0.y) / (p3.y - p0.y)).clamp(0.0, 1.0);
+        let s2 = ((c.p2.y - p0.y) / (p3.y - p0.y)).clamp(0.0, 1.0);
+
+        c.p1.x += (1.0 - s1) * dx0 + s1 * dx3;
+        c.p2.x += (1.0 - s2) * dx0 + s2 * dx3;
+
+        let mut path = BezPath::with_capacity(2);
+        path.move_to(p0);
+        path.curve_to(c.p1, c.p2, p3);
+        PositionedOutputSeg {
+            path,
+            copied_idx: Some(0),
+        }
+    }
 }
 
 /// Compute positions for all of the output segments.

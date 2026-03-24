@@ -1263,6 +1263,36 @@ impl<W: WindingNumber> Topology<W> {
     /// to compute a boolean "and" using the non-zero winding rule, `inside` should be
     /// `|w| w.shape_a != 0 && w.shape_b != 0`.
     pub fn contours(&self, inside: impl Fn(&W) -> bool) -> Contours {
+        let positions = self.compute_positions();
+        self.contours_for_positions(inside, positions)
+    }
+
+    /// Returns the contours of some set defined by this topology, with
+    /// correctness guarantees for the orderings.
+    ///
+    /// The callback function `inside` takes a winding number and returns `true`
+    /// if a point with that winding number should be in the resulting set. For example,
+    /// to compute a boolean "and" using the non-zero winding rule, `inside` should be
+    /// `|w| w.shape_a != 0 && w.shape_b != 0`.
+    ///
+    /// Compared to [`Topology::contours`], the main difference here is that the
+    /// output contours are guaranteed to be correctly ordered: if you evaluate the
+    /// output contours using exact math, you'll find that that satisfy the claimed
+    /// disjointness and containment properties. On the other hand, the results
+    /// returned by `Topology::contours` will *approximately* satisfy those properties.
+    ///
+    /// The main downside of this method (as compared with `Topology::contours`)
+    /// is that it may cause many more subdivisions. It's also usually slower.
+    pub fn contours_correct(&self, inside: impl Fn(&W) -> bool) -> Contours {
+        let positions = self.compute_positions_correct();
+        self.contours_for_positions(inside, positions)
+    }
+
+    fn contours_for_positions(
+        &self,
+        inside: impl Fn(&W) -> bool,
+        positions: OutputSegVec<PositionedOutputSeg>,
+    ) -> Contours {
         // We walk contours in sweep-line order of their smallest point. This mostly ensures
         // that we visit outer contours before we visit their children. However, when the inner
         // and outer contours share a point, we run into a problem. For example:
@@ -1283,7 +1313,6 @@ impl<W: WindingNumber> Topology<W> {
         // outer contour as soon as we start walking it.
         let mut ret = Contours::default();
         let mut seg_contour: Vec<Option<ContourIdx>> = vec![None; self.winding.inner.len()];
-        let positions = self.compute_positions();
 
         let bdy = |idx: OutputSegIdx| -> bool {
             inside(&self.winding[idx].clockwise) != inside(&self.winding[idx].counter_clockwise)
@@ -1505,14 +1534,37 @@ impl<W: WindingNumber> Topology<W> {
 
     /// Computes paths for all the output segments.
     ///
-    /// The `usize` return value tells which segment (if any) in the returned
-    /// path was the one that was "far" from any other paths. This is really
-    /// only interesting for diagnosis/visualization so the API should probably
-    /// be refined somehow to make it optional. (TODO)
-    ///
     /// TODO: We should allow passing in an "inside" callback and then only do
     /// positioning for the segments that are on the boundary.
     pub fn compute_positions(&self) -> OutputSegVec<PositionedOutputSeg> {
+        let mut output = OutputSegVec::with_size(self.orig_seg.len());
+        for idx in self.orig_seg.indices() {
+            let start = self.points[self.point_idx[idx.first_half()]].to_kurbo();
+            let end = self.points[self.point_idx[idx.second_half()]].to_kurbo();
+
+            let orig_idx = self.orig_seg[idx];
+            let seg = &self.segments[orig_idx];
+
+            if start.y == end.y || seg.is_line() {
+                // Horizontal segments are always straight.
+                output[idx] = PositionedOutputSeg::from_line((start, end));
+            } else {
+                output[idx] = PositionedOutputSeg::from_cubic(seg.to_kurbo_cubic(), start, end);
+            }
+        }
+        output
+    }
+
+    /// Computes paths for all the output segments, with strong correctness guarantees
+    /// for the orderings.
+    ///
+    /// The sweep-line decides on orderings between segments, which are approximately
+    /// correct but subject to numerical error. This method perturbs the segments so
+    /// that the sweep-line's ordering decisions are exactly correct.
+    ///
+    /// The main downside of this method (as compared with [`Topology::compute_positions_correct`])
+    /// is that it may cause many more subdivisions. It's also usually slower.
+    pub fn compute_positions_correct(&self) -> OutputSegVec<PositionedOutputSeg> {
         // TODO: reuse the cache from the sweep-line
         let mut cmp = ComparisonCache::new(self.eps, self.eps / 2.0);
         let mut endpoints = HalfOutputSegVec::with_size(self.orig_seg.len());
