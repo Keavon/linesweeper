@@ -38,6 +38,7 @@
               (craneLib.fileset.commonCargoSources ./.)
               (pkgs.lib.fileset.fileFilter (f: f.hasExt "snap") ./.)
               (pkgs.lib.fileset.fileFilter (f: f.hasExt "svg") ./.)
+              (pkgs.lib.fileset.fileFilter (f: f.hasExt "png") ./.)
               ./README.md
             ];
           };
