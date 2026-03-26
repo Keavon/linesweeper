@@ -550,30 +550,62 @@ impl<'segs> Sweeper<'segs> {
             return;
         }
 
-        let pos = self.line.insertion_idx(
-            self.y,
-            self.segments,
-            seg_idx,
-            &mut self.comparisons.borrow_mut(),
-        );
-        let contour_prev = if self.segments.positively_oriented(seg_idx) {
+        // Do we have a contour neighbor? If so, use it for the initial position
+        // (which may be adjusted by intersections later). If the contour neighbor
+        // ends here, we just take their slot. If the contour neighbor starts here,
+        // we take a neighboring slot.
+        let contour_prev_idx = if self.segments.positively_oriented(seg_idx) {
             self.segments.contour_prev(seg_idx)
         } else {
             self.segments.contour_next(seg_idx)
         };
-        if let Some(contour_prev) = contour_prev {
-            if self.segments[contour_prev].start().y < self.y {
-                debug_assert_eq!(self.segments[contour_prev].end(), new_seg.start());
-                if pos < self.line.segs.len() && self.line.segs[pos].seg == contour_prev {
-                    self.handle_contour_continuation(seg_idx, new_seg, pos);
-                    return;
-                }
-                if pos > 0 && self.line.segs[pos - 1].seg == contour_prev {
-                    self.handle_contour_continuation(seg_idx, new_seg, pos - 1);
-                    return;
-                }
+
+        let mut pos = None;
+        if let Some(contour_prev_idx) = contour_prev_idx {
+            let contour_prev = &self.segments[contour_prev_idx];
+            if contour_prev.start().y < self.y {
+                let pos = self.line.position(contour_prev_idx).unwrap();
+                debug_assert!(contour_prev.end() == new_seg.start());
+                self.handle_contour_continuation(seg_idx, new_seg, pos);
+                return;
+            } else if let Some(contour_prev_pos) = self.line.position(contour_prev_idx) {
+                // Both of us entered on this sweep-line.
+                debug_assert!(contour_prev.start() == new_seg.start());
+                pos = match self
+                    .compare_segments(seg_idx, contour_prev_idx)
+                    .order_after(self.y)
+                {
+                    Order::Left => Some(contour_prev_pos),
+                    Order::Right => Some(contour_prev_pos + 1),
+                    Order::Ish => {
+                        // Maybe this is overkill, but it gives better results for our snapshot
+                        // tests (which admittedly have a very large "ish" parameter). If two
+                        // segments enter at the same `y` and they are always close to one another,
+                        // choose their ordering according to their average slope. We could also
+                        // go by the initial slope, but that's less numerically stable.
+                        let diff = new_seg.end().to_kurbo() - new_seg.start().to_kurbo();
+                        let contour_prev_diff =
+                            contour_prev.end().to_kurbo() - contour_prev.start().to_kurbo();
+                        // Assuming the y-diffs are non-negative, this is basically
+                        // `if diff.x / diff.y < contour_prev_diff.x / contour_prev_diff.y`
+                        if diff.x * contour_prev_diff.y < contour_prev_diff.x * diff.y {
+                            Some(contour_prev_pos)
+                        } else {
+                            Some(contour_prev_pos + 1)
+                        }
+                    }
+                };
             }
         }
+
+        let pos = pos.unwrap_or_else(|| {
+            self.line.insertion_idx(
+                self.y,
+                self.segments,
+                seg_idx,
+                &mut self.comparisons.borrow_mut(),
+            )
+        });
 
         let mut entry = SegmentOrderEntry::new(seg_idx, self.segments, self.eps);
         entry.enter = true;

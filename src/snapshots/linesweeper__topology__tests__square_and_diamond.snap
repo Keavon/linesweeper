@@ -28,6 +28,56 @@ Topology(
     inner: [
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
+          shape_a: -1,
+          shape_b: -1,
+        ),
+        clockwise: BinaryWindingNumber(
+          shape_a: 0,
+          shape_b: 0,
+        ),
+      ),
+      HalfSegmentWindingNumbers(
+        counter_clockwise: BinaryWindingNumber(
+          shape_a: -1,
+          shape_b: -1,
+        ),
+        clockwise: BinaryWindingNumber(
+          shape_a: -1,
+          shape_b: 0,
+        ),
+      ),
+      HalfSegmentWindingNumbers(
+        counter_clockwise: BinaryWindingNumber(
+          shape_a: -1,
+          shape_b: 0,
+        ),
+        clockwise: BinaryWindingNumber(
+          shape_a: -1,
+          shape_b: -1,
+        ),
+      ),
+      HalfSegmentWindingNumbers(
+        counter_clockwise: BinaryWindingNumber(
+          shape_a: 0,
+          shape_b: 0,
+        ),
+        clockwise: BinaryWindingNumber(
+          shape_a: -1,
+          shape_b: 0,
+        ),
+      ),
+      HalfSegmentWindingNumbers(
+        counter_clockwise: BinaryWindingNumber(
+          shape_a: 0,
+          shape_b: 0,
+        ),
+        clockwise: BinaryWindingNumber(
+          shape_a: -1,
+          shape_b: 0,
+        ),
+      ),
+      HalfSegmentWindingNumbers(
+        counter_clockwise: BinaryWindingNumber(
           shape_a: 0,
           shape_b: -1,
         ),
@@ -54,26 +104,6 @@ Topology(
         clockwise: BinaryWindingNumber(
           shape_a: -1,
           shape_b: -1,
-        ),
-      ),
-      HalfSegmentWindingNumbers(
-        counter_clockwise: BinaryWindingNumber(
-          shape_a: 0,
-          shape_b: 0,
-        ),
-        clockwise: BinaryWindingNumber(
-          shape_a: -1,
-          shape_b: 0,
-        ),
-      ),
-      HalfSegmentWindingNumbers(
-        counter_clockwise: BinaryWindingNumber(
-          shape_a: 0,
-          shape_b: 0,
-        ),
-        clockwise: BinaryWindingNumber(
-          shape_a: -1,
-          shape_b: 0,
         ),
       ),
       HalfSegmentWindingNumbers(
@@ -119,6 +149,14 @@ Topology(
         x: 1.0,
       ),
       Point(
+        y: 0.005,
+        x: 0.0,
+      ),
+      Point(
+        y: 0.005,
+        x: 0.005,
+      ),
+      Point(
         y: 1.0,
         x: -1.0,
       ),
@@ -144,18 +182,24 @@ Topology(
       PointIdx(0),
       PointIdx(1),
       PointIdx(2),
-      PointIdx(3),
-      PointIdx(4),
-    ],
-    end: [
       PointIdx(2),
       PointIdx(3),
       PointIdx(4),
+      PointIdx(5),
+      PointIdx(6),
+    ],
+    end: [
+      PointIdx(2),
+      PointIdx(2),
+      PointIdx(3),
       PointIdx(1),
+      PointIdx(6),
       PointIdx(4),
       PointIdx(5),
-      PointIdx(4),
-      PointIdx(5),
+      PointIdx(6),
+      PointIdx(7),
+      PointIdx(6),
+      PointIdx(7),
     ],
   ),
   point_neighbors: HalfOutputSegVec(
@@ -166,7 +210,7 @@ Topology(
           first_half: true,
         ),
         counter_clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(1),
+          idx: OutputSegIdx(2),
           first_half: true,
         ),
       ),
@@ -182,7 +226,7 @@ Topology(
       ),
       PointNeighbors(
         clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(1),
+          idx: OutputSegIdx(0),
           first_half: true,
         ),
         counter_clockwise: HalfOutputSegIdx(
@@ -216,23 +260,53 @@ Topology(
           first_half: false,
         ),
         counter_clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(6),
+          first_half: true,
+        ),
+      ),
+      PointNeighbors(
+        clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(5),
+          first_half: true,
+        ),
+        counter_clockwise: HalfOutputSegIdx(
           idx: OutputSegIdx(0),
           first_half: false,
         ),
       ),
       PointNeighbors(
         clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(1),
+          idx: OutputSegIdx(2),
           first_half: false,
         ),
         counter_clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(1),
+          idx: OutputSegIdx(2),
+          first_half: false,
+        ),
+      ),
+      PointNeighbors(
+        clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(5),
+          first_half: false,
+        ),
+        counter_clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(5),
           first_half: false,
         ),
       ),
       PointNeighbors(
         clockwise: HalfOutputSegIdx(
           idx: OutputSegIdx(6),
+          first_half: false,
+        ),
+        counter_clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(6),
+          first_half: false,
+        ),
+      ),
+      PointNeighbors(
+        clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(9),
           first_half: false,
         ),
         counter_clockwise: HalfOutputSegIdx(
@@ -244,7 +318,7 @@ Topology(
     end: [
       PointNeighbors(
         clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(5),
+          idx: OutputSegIdx(6),
           first_half: true,
         ),
         counter_clockwise: HalfOutputSegIdx(
@@ -258,7 +332,57 @@ Topology(
           first_half: true,
         ),
         counter_clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(6),
+          idx: OutputSegIdx(0),
+          first_half: false,
+        ),
+      ),
+      PointNeighbors(
+        clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(7),
+          first_half: true,
+        ),
+        counter_clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(7),
+          first_half: true,
+        ),
+      ),
+      PointNeighbors(
+        clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(4),
+          first_half: true,
+        ),
+        counter_clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(4),
+          first_half: true,
+        ),
+      ),
+      PointNeighbors(
+        clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(10),
+          first_half: true,
+        ),
+        counter_clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(7),
+          first_half: false,
+        ),
+      ),
+      PointNeighbors(
+        clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(8),
+          first_half: true,
+        ),
+        counter_clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(8),
+          first_half: true,
+        ),
+      ),
+      PointNeighbors(
+        clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(9),
+          first_half: true,
+        ),
+        counter_clockwise: HalfOutputSegIdx(
+          idx: OutputSegIdx(9),
           first_half: true,
         ),
       ),
@@ -268,27 +392,17 @@ Topology(
           first_half: false,
         ),
         counter_clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(6),
+          idx: OutputSegIdx(9),
           first_half: false,
         ),
       ),
       PointNeighbors(
         clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(4),
-          first_half: true,
+          idx: OutputSegIdx(10),
+          first_half: false,
         ),
         counter_clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(4),
-          first_half: true,
-        ),
-      ),
-      PointNeighbors(
-        clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(7),
-          first_half: true,
-        ),
-        counter_clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(2),
+          idx: OutputSegIdx(10),
           first_half: false,
         ),
       ),
@@ -298,27 +412,17 @@ Topology(
           first_half: false,
         ),
         counter_clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(7),
-          first_half: false,
-        ),
-      ),
-      PointNeighbors(
-        clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(2),
-          first_half: false,
-        ),
-        counter_clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(7),
+          idx: OutputSegIdx(10),
           first_half: true,
         ),
       ),
       PointNeighbors(
         clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(5),
+          idx: OutputSegIdx(8),
           first_half: false,
         ),
         counter_clockwise: HalfOutputSegIdx(
-          idx: OutputSegIdx(5),
+          idx: OutputSegIdx(8),
           first_half: false,
         ),
       ),
@@ -326,6 +430,9 @@ Topology(
   ),
   deleted: OutputSegVec(
     inner: [
+      false,
+      true,
+      false,
       false,
       false,
       false,
@@ -345,7 +452,10 @@ Topology(
       Some(OutputSegIdx(2)),
       None,
       Some(OutputSegIdx(5)),
-      Some(OutputSegIdx(5)),
+      Some(OutputSegIdx(6)),
+      None,
+      Some(OutputSegIdx(8)),
+      Some(OutputSegIdx(8)),
     ],
   ),
   scan_east: OutputSegVec(
@@ -357,17 +467,23 @@ Topology(
       None,
       None,
       None,
+      Some(OutputSegIdx(4)),
+      None,
+      None,
       None,
     ],
   ),
   scan_after: [],
   orig_seg: OutputSegVec(
     inner: [
-      SegIdx(7),
       SegIdx(3),
+      SegIdx(7),
       SegIdx(4),
       SegIdx(0),
       SegIdx(1),
+      SegIdx(7),
+      SegIdx(3),
+      SegIdx(4),
       SegIdx(6),
       SegIdx(2),
       SegIdx(5),
@@ -379,6 +495,9 @@ Topology(
       false,
       true,
       true,
+      true,
+      false,
+      false,
       true,
       false,
       false,
