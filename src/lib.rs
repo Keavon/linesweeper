@@ -146,7 +146,7 @@ pub fn binary_op_with_eps(
         svg::save(
             "out.svg",
             &top.dump_svg(|tag| {
-                if tag {
+                if tag == topology::OneOfTwo::A {
                     "red".to_owned()
                 } else {
                     "blue".to_owned()

@@ -5,7 +5,7 @@ use kurbo::Shape;
 use libfuzzer_sys::fuzz_target;
 use linesweeper::{
     arbitrary::{another_monotonic_bezier, float_in_range, monotonic_bezier},
-    curve::{Order, intersect_cubics},
+    curve::{Order, intersect_cubics2},
 };
 
 fuzz_target!(|data: &[u8]| {

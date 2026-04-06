@@ -40,29 +40,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "strong_comparison"
-path = "fuzz_targets/strong_comparison.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "quadratic_signs"
-path = "fuzz_targets/quadratic_signs.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "solve_for_t"
 path = "fuzz_targets/solve_for_t.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "strong_comparison_no_slop"
-path = "fuzz_targets/strong_comparison_no_slop.rs"
 test = false
 doc = false
 bench = false

@@ -3,8 +3,8 @@
 use rustc_hash::FxHashMap;
 
 use crate::{
-    curve::{self, CurveOrder},
     SegIdx, Segments,
+    curve::{self, CurveOrder},
 };
 
 /// A cache for curve comparisons, so that each pair of curves needs to be compared at most once.
@@ -13,7 +13,6 @@ pub struct ComparisonCache {
     inner: FxHashMap<(SegIdx, SegIdx), (CurveOrder, CurveOrder)>,
     accuracy: f64,
     tolerance: f64,
-    y_slop: f64,
 }
 
 impl ComparisonCache {
@@ -30,7 +29,6 @@ impl ComparisonCache {
             inner: FxHashMap::default(),
             accuracy,
             tolerance,
-            y_slop: tolerance,
         }
     }
 
@@ -47,7 +45,6 @@ impl ComparisonCache {
             inner: FxHashMap::default(),
             accuracy,
             tolerance,
-            y_slop: 0.0,
         }
     }
 
@@ -83,9 +80,17 @@ impl ComparisonCache {
                         curve::line::intersect_lines(l0, l1, self.tolerance)
                     } else {
                         let c0 = segi.to_kurbo_cubic();
+                        let c0_div = segments.horiz_decomp(i);
                         let c1 = segj.to_kurbo_cubic();
-                        curve::intersect_cubics(c0, c1, self.tolerance, self.accuracy)
-                            .with_y_slop(self.y_slop)
+                        let c1_div = segments.horiz_decomp(j);
+                        curve::intersect_cubics_with_precomputed_decomp(
+                            c0,
+                            c0_div,
+                            c1,
+                            c1_div,
+                            self.accuracy,
+                            self.tolerance,
+                        )
                     };
                 debug_assert_eq!(
                     forward.iter().last().unwrap().1,
@@ -93,11 +98,7 @@ impl ComparisonCache {
                 );
                 let reverse = forward.flip();
                 let v = v.insert((forward, reverse));
-                if flipped {
-                    &mut v.1
-                } else {
-                    &mut v.0
-                }
+                if flipped { &mut v.1 } else { &mut v.0 }
             }
         }
     }
@@ -105,7 +106,7 @@ impl ComparisonCache {
 
 #[cfg(test)]
 mod tests {
-    use crate::{curve::Order, SegIdx, Segments};
+    use crate::{SegIdx, Segments, curve::Order};
 
     use super::ComparisonCache;
 

@@ -1,20 +1,19 @@
 //! Curve comparison utilities.
 use arrayvec::ArrayVec;
-use kurbo::{
-    common::solve_cubic, Affine, CubicBez, Line, ParamCurve, PathSeg, Point, QuadBez, Shape, Vec2,
-};
-use polycool::Cubic;
+use kurbo::{CubicBez, Line, ParamCurve, PathSeg, Point, QuadBez, Shape, Vec2};
+use polycool::{Cubic, Poly, Quadratic};
 use smallvec::SmallVec;
 
 pub mod line;
-mod split_quad;
 pub(crate) mod transverse;
 
 #[derive(Clone, Debug, PartialEq)]
-struct CurveOrderEntry {
+struct CurveEntry<T> {
     end: f64,
-    order: Order,
+    order: T,
 }
+
+type CurveOrderEntry = CurveEntry<Order>;
 
 impl CurveOrderEntry {
     fn flip(&self) -> Self {
@@ -25,6 +24,46 @@ impl CurveOrderEntry {
                 Order::Ish => Order::Ish,
                 Order::Left => Order::Right,
             },
+        }
+    }
+}
+
+/// Observability for the curve comparison algorithm, recording recursion
+/// depth by y-interval.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Metrics {
+    /// Each interval records a single recursion depth measurement.
+    pub entries: Vec<MetricsEntry>,
+}
+
+/// A single observability entry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MetricsEntry {
+    /// The y endpoint of this entry. (The start point is the endpoint
+    /// of the previous entry.)
+    pub end: f64,
+    /// The recursion depth of this entry, starting from zero.
+    pub depth: u32,
+}
+
+impl MetricsEntry {
+    fn new(end: f64, status: MetricsStatus) -> Self {
+        Self {
+            end,
+            depth: status.depth,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+struct MetricsStatus {
+    depth: u32,
+}
+
+impl MetricsStatus {
+    fn bump(&self) -> Self {
+        Self {
+            depth: self.depth + 1,
         }
     }
 }
@@ -60,12 +99,14 @@ impl CurveOrderEntry {
 pub struct CurveOrder {
     start: f64,
     cmps: SmallVec<[CurveOrderEntry; 3]>,
+    /// Observability metrics for the intersection algorithm.
+    pub metrics: Metrics,
 }
 
 /// An iterator over intervals in a [`CurveOrder`].
-pub struct CurveOrderIter<'a> {
+pub struct CurveOrderIter<'a, T> {
     next: f64,
-    iter: std::slice::Iter<'a, CurveOrderEntry>,
+    iter: std::slice::Iter<'a, CurveEntry<T>>,
 }
 
 /// The different ways in which two curves can interact.
@@ -77,8 +118,8 @@ pub enum CurveInteraction {
     Touch(f64),
 }
 
-impl Iterator for CurveOrderIter<'_> {
-    type Item = (f64, f64, Order);
+impl<T: Copy> Iterator for CurveOrderIter<'_, T> {
+    type Item = (f64, f64, T);
 
     fn next(&mut self) -> Option<Self::Item> {
         let next_entry = self.iter.next()?;
@@ -94,10 +135,12 @@ impl CurveOrder {
         CurveOrder {
             start,
             cmps: SmallVec::new(),
+            metrics: Metrics::default(),
         }
     }
 
-    fn push(&mut self, end: f64, order: Order) {
+    fn push(&mut self, end: f64, order: Order, status: MetricsStatus) {
+        self.metrics.entries.push(MetricsEntry::new(end, status));
         if let Some(last) = self.cmps.last_mut() {
             match (last.order, order) {
                 (Order::Right, Order::Right)
@@ -133,7 +176,7 @@ impl CurveOrder {
     }
 
     /// Returns an iterator over the ordering intervals.
-    pub fn iter(&self) -> CurveOrderIter<'_> {
+    pub fn iter(&self) -> CurveOrderIter<'_, Order> {
         CurveOrderIter {
             next: self.start,
             iter: self.cmps.iter(),
@@ -145,6 +188,7 @@ impl CurveOrder {
         Self {
             start: self.start,
             cmps: self.cmps.iter().map(CurveOrderEntry::flip).collect(),
+            metrics: self.metrics.clone(),
         }
     }
 
@@ -169,6 +213,15 @@ impl CurveOrder {
         // It will get handled at the endpoint anyway.
         let (_, next_y1, next_order) = iter.next()?;
 
+        // TODO: This will have the effect of emitting an intersection event
+        // halfway (in y) between the two definite orders. This doesn't necessarily
+        // match the guarantees that we require: for the "stronger" crossing
+        // invariants mentioned in the write-up, when scanning left from index j
+        // and comparing to index i, we need to emit the intersection event before
+        // i's lower bound crosses j.
+        //
+        // We could just emit y0. That would be safe, but give less pretty results
+        // in practice.
         let cross_y = (y0 + y1) / 2.0;
         match next_order {
             Order::Right => Some(CurveInteraction::Cross(cross_y)),
@@ -215,30 +268,34 @@ impl CurveOrder {
             return self;
         }
 
-        let mut ret = SmallVec::new();
+        let mut ret = SmallVec::<[CurveOrderEntry; 3]>::new();
 
         // unwrap: cmps is always non-empty
         let last_end = self.cmps.last().unwrap().end;
 
-        if self.start == last_end {
+        if self.start == last_end || self.cmps.len() <= 1 {
             return self;
         }
 
-        for (start, end, order) in self.iter() {
-            let new_end = if end == last_end { end } else { end - slop };
-            if order != Order::Ish {
-                let new_start = if start == self.start {
-                    start
+        for (_start, end, order) in self.iter() {
+            if order == Order::Ish {
+                let new_end = (end + slop).min(last_end);
+                if let Some(last) = ret.last_mut()
+                    && last.order == Order::Ish
+                {
+                    // The input order shouldn't have two "ish"es in a row, but in a previous
+                    // iteration we may have deleted a non-ish entry if it was too short. In
+                    // that case, we extend the previos "ish" instead of making a new one.
+                    last.end = new_end;
                 } else {
-                    start + slop
-                };
-                if new_start < new_end {
-                    if new_start != self.start {
-                        ret.push(CurveOrderEntry {
-                            end: new_start,
-                            order: Order::Ish,
-                        });
-                    }
+                    ret.push(CurveOrderEntry {
+                        end: new_end,
+                        order: Order::Ish,
+                    });
+                }
+            } else {
+                let new_end = end - slop;
+                if new_end > self.start && ret.last().is_none_or(|last| last.end < new_end) {
                     ret.push(CurveOrderEntry {
                         end: new_end,
                         order,
@@ -247,10 +304,14 @@ impl CurveOrder {
             }
         }
 
-        if ret
-            .last()
-            .is_none_or(|last: &CurveOrderEntry| last.end != last_end)
+        // If we ended with a definite order, the loop above will have shortened it
+        // but we actually want it to extend to the end.
+        if let Some(last) = ret.last_mut()
+            && last.end < last_end
         {
+            last.end = last_end;
+        }
+        if ret.is_empty() {
             ret.push(CurveOrderEntry {
                 end: last_end,
                 order: Order::Ish,
@@ -260,6 +321,7 @@ impl CurveOrder {
         CurveOrder {
             start: self.start,
             cmps: ret,
+            metrics: Metrics::default(),
         }
     }
 
@@ -341,7 +403,7 @@ pub fn solve_t_for_y(c: CubicBez, y: f64) -> f64 {
     let c0 = c.p0.y - y;
     let cubic = Cubic::new([c0, c1, c2, c3]);
 
-    let eps = 1e-12 * cubic.max_abs_coefficient().max(1.0);
+    let eps = 1e-12;
     let roots = cubic.roots_between(0.0, 1.0, eps);
     if !roots.is_empty() {
         return roots[0];
@@ -382,127 +444,6 @@ pub fn y_subsegment(c: CubicBez, y0: f64, y1: f64) -> CubicBez {
     ret
 }
 
-// Tries to solve a cubic, but only looks for accurate solutions in the interval [0.0, 1.0].
-//
-// This doesn't actually filter out solutions outside that interval, it only
-// makes some tweaks for better numerical stability inside it.
-fn solve_cubic_in_unit_interval(c0: f64, c1: f64, c2: f64, c3: f64) -> ArrayVec<f64, 3> {
-    // Since we're only interested in small values of t, we can ignore c3 if it's
-    // much smaller than the other coefficients.
-    //
-    // To explain where the 1e7 comes from, suppose we take a threshold of T.
-    // By zeroing out c3, we're introducing error of order 1/T by modifying the
-    // cubic. (For our applications, we care less about numerical stability of
-    // the roots and more about the *value* at the roots being about zero.)
-    // On the other hand, if c2 / c3 is of order T, when we use it to find roots
-    // we'll have a relative error of about 1e-15, and so an absolute error of
-    // about T * 1e-15 (because that's how accurate f64s are). Balancing out these
-    // sources of error suggests we take T around 1e7.
-    let mut new_c3 = c3;
-    let mut new_c2 = c2;
-    if c3.abs() < c2.abs().max(c1.abs()).max(c2.abs()) / 1e7 {
-        new_c3 = 0.0;
-        if c2.abs() < c1.abs().max(c0.abs()) / 1e7 {
-            new_c2 = 0.0;
-        }
-    }
-    let mut roots = solve_cubic(c0, c1, new_c2, new_c3);
-
-    // Do a few Newton steps to increase accuracy. Also, we do this with the
-    // original parameters, which helps reduce the error that we may have
-    // introduced.
-    //dbg!(c0, c1, c2, c3);
-    for x in &mut roots {
-        let mut val = c3 * *x * *x * *x + c2 * *x * *x + c1 * *x + c0;
-        //dbg!(*x, val);
-        let mut deriv = 3.0 * c3 * *x * *x + 2.0 * c2 * *x + c1;
-        for _ in 0..3 {
-            if val.abs() <= 1e-14 {
-                break;
-            }
-
-            let step = val / deriv;
-            // Truncate the step size, because of an annoying case. If the original
-            // equation was (x - 1)^2 + eps * x^3, We'll perturb it and find that
-            // perfect double-root at x = 1. But when we add back in eps * x^3, the
-            // Newton step will be giant (independent of eps). We should restrict
-            // it to more like sqrt(eps).
-            //
-            // Is there a more principled way to handle this?
-            let step = step.abs().min(val.abs().sqrt()).copysign(step);
-            //dbg!(c0, c1, c2, c3, *x);
-            *x -= step;
-            // let val_after = c3 * *x * *x * *x + c2 * *x * *x + c1 * *x + c0;
-            // let deriv_after = 3.0 * c3 * *x * *x + 2.0 * c2 * *x + c1;
-            // dbg!(*x, step, val, deriv, val_after, deriv_after);
-
-            val = c3 * *x * *x * *x + c2 * *x * *x + c1 * *x + c0;
-            deriv = 3.0 * c3 * *x * *x + 2.0 * c2 * *x + c1;
-        }
-    }
-    roots
-}
-
-// Return two roots of this monic quadratic, the smaller one first.
-//
-// For weird cases, the precise meaning of the "roots" we return is that the
-// quadratic is positive before the first root, negative between them, and
-// positive after the second root.
-pub(crate) fn monic_quadratic_roots(b: f64, c: f64) -> (f64, f64) {
-    let disc = b * b - 4.0 * c;
-    let root1 = if disc.is_finite() {
-        if disc <= 0.0 {
-            return (f64::NEG_INFINITY, f64::NEG_INFINITY);
-        } else {
-            // There are two choices for the sign here. This choice gives the
-            // root with larger magnitude, which is better for numerical stability
-            // because we're going to divide by it to find the other root.
-            //
-            // See https://math.stackexchange.com/questions/866331 for details.
-            -0.5 * (b + disc.sqrt().copysign(b))
-        }
-    } else {
-        // I don't understand the implementation at https://github.com/toastedcrumpets/stator/blob/f68de3ea091f21bbe6e36feab4e53bdf2ace868d/stator/symbolic/polynomial.hpp#L1053
-        // Surely if b is about sqrt(f64::MAX) and c is around f64::MAX then the
-        // approximation they take isn't valid? Here is my attempt:
-        //
-        // We're trying to compute
-        //
-        // b + sqrt(b^2 - 4 c)
-        //
-        // but the discriminant overflowed, so rewrite it as
-        //
-        // b (1 + sqrt(1 - 4 c / b^2))
-        //
-        // If the discriminant here overflows it must be because c dominates,
-        // especially if we do the computation in this weird order:
-        let scaled_disc = 1.0 - (c / b / b) * 4.0;
-        if !scaled_disc.is_finite() {
-            if c > 0.0 {
-                // disc must have overflowed to -infinity. There are no real roots;
-                // the polynomial is always positive.
-                return (f64::NEG_INFINITY, f64::NEG_INFINITY);
-            } else {
-                // disc must have overflowed to +infinity, meaning that
-                // there are two roots but they're so far out that the
-                // equation is effectively constant. The constant term
-                // is negative, so the quadratic is basically always
-                // negative.
-                return (f64::NEG_INFINITY, f64::INFINITY);
-            }
-        }
-        -0.5 * b * (1.0 + scaled_disc.sqrt())
-    };
-
-    // root1 was the one with larger magnitude, so if it didn't overflow then neither does this.
-    let root2 = c / root1;
-    if root2 > root1 {
-        (root1, root2)
-    } else {
-        (root2, root1)
-    }
-}
-
 /// Specifies the roots of a quadratic, along with the signs taken before, after, and between the roots.
 #[derive(Clone, Copy, Debug)]
 pub struct QuadraticSigns {
@@ -516,190 +457,6 @@ pub struct QuadraticSigns {
     /// Otherwise, the quadratic takes this sign until the first root, then the
     /// opposite sign until the second root, then this sign again.
     pub initial_sign: f64,
-}
-
-/// A quadratic function in one variable, represented as `c2 * x^2 + c1 * x + c0`.
-#[derive(Clone, Copy, Debug)]
-pub struct Quadratic {
-    /// The quadratic coefficient.
-    pub c2: f64,
-    /// The linear coefficient.
-    pub c1: f64,
-    /// The constant coefficient.
-    pub c0: f64,
-}
-
-impl Quadratic {
-    /// Finds the roots of this quadratic.
-    pub fn signs(&self) -> QuadraticSigns {
-        let Quadratic { c2, c1, c0 } = *self;
-        debug_assert!(c2.is_finite() && c1.is_finite() && c0.is_finite());
-
-        let disc = c1 * c1 - 4.0 * c2 * c0;
-        if !disc.is_finite() {
-            // If one of the coefficients is larger than about square root of
-            // the biggest float, the discriminant could have overflowed. In
-            // that case, scaling down won't change the location of the roots.
-            //
-            // The exponent maxes out at 1023, so scaling down by 2^{-512} is
-            // enough to ensure that squaring doesn't overflow. We do an extra
-            // factor of 2^{-3} for some wiggle room.
-            let scale = 2.0f64.powi(-515);
-            Quadratic {
-                c2: c2 * scale,
-                c1: c1 * scale,
-                c0: c0 * scale,
-            }
-            .signs()
-        } else if disc < 0.0 {
-            QuadraticSigns {
-                initial_sign: c2,
-                smaller_root: f64::NEG_INFINITY,
-                bigger_root: f64::NEG_INFINITY,
-            }
-        } else {
-            let z = c1 + disc.sqrt().copysign(c1);
-            let root1 = -2.0 * c0 / z;
-            let root2 = -z / (2.0 * c2);
-
-            // If z is zero, it means that c1 and disc are both (exactly!) zero,
-            // and so everything is zero.
-            if z == 0.0 {
-                QuadraticSigns {
-                    initial_sign: 0.0,
-                    smaller_root: f64::NEG_INFINITY,
-                    bigger_root: f64::NEG_INFINITY,
-                }
-            } else {
-                // Here z is non-zero, meaning that root1 and root2 are defined
-                // (although possibly infinite).
-                debug_assert!(!root1.is_nan() && !root2.is_nan());
-
-                let initial_sign = if root2.is_infinite() { c1 } else { c2 };
-
-                QuadraticSigns {
-                    initial_sign,
-                    smaller_root: root1.min(root2),
-                    bigger_root: root1.max(root2),
-                }
-            }
-        }
-    }
-
-    /// Returns the largest coefficient (in absolute value).
-    pub fn max_coeff(&self) -> f64 {
-        self.c2.abs().max(self.c1.abs()).max(self.c0.abs())
-    }
-
-    /// Evaluates this quadratic at a point.
-    pub fn eval(&self, t: f64) -> f64 {
-        self.c2 * t * t + self.c1 * t + self.c0
-    }
-
-    /// Shift this quadratic "sideways".
-    ///
-    /// If this quadratic represents the function `q(x)`, returns a quadratic representing `q(x - shift)`.
-    pub fn shift(self, shift: f64) -> Self {
-        Self {
-            c2: self.c2,
-            c1: self.c1 - 2.0 * self.c2 * shift,
-            c0: self.c0 + self.c2 * shift * shift - self.c1 * shift,
-        }
-    }
-}
-
-impl std::ops::Add<f64> for Quadratic {
-    type Output = Quadratic;
-
-    fn add(mut self, rhs: f64) -> Self::Output {
-        self.c0 += rhs;
-        self
-    }
-}
-
-/// Analyze the sign of a quadratic.
-///
-/// Consider the quadratic equation `a y^2 + b y + c` for `y` between `y0` and `y1`, and some
-/// thresholds `lower < upper`. We consider the quadratic "less" if it's smaller than `lower`,
-/// "greater" if it's bigger than `upper`, and "ish" if it's between the two thresholds.
-/// We push the results of this sign analysis to `out`.
-#[allow(clippy::too_many_arguments)]
-fn push_quadratic_signs(
-    a: f64,
-    b: f64,
-    c: f64,
-    lower: f64,
-    upper: f64,
-    y0: f64,
-    y1: f64,
-    out: &mut CurveOrder,
-) {
-    debug_assert!(lower < upper);
-
-    let mut push = |end: f64, order: Order| {
-        //dbg!(end, order);
-        if end > y0
-            && out
-                .cmps
-                .last()
-                .is_none_or(|last| last.end < y1 && last.end < end)
-        {
-            out.push(end.min(y1), order);
-        }
-    };
-
-    let scaled_c_lower = (c - lower) * a.recip();
-    let scaled_c_upper = (c - upper) * a.recip();
-    let scaled_b = b * a.recip();
-    if !scaled_c_lower.is_finite() || !scaled_c_upper.is_finite() || !scaled_b.is_finite() {
-        // a is zero or very small, treat as linear eqn
-        let root0 = -(c - lower) / b;
-        let root1 = -(c - upper) / b;
-        if root0.is_finite() && root1.is_finite() {
-            if b > 0.0 {
-                push(root0, Order::Right);
-                push(root1, Order::Ish);
-                push(y1, Order::Left);
-            } else {
-                push(root1, Order::Left);
-                push(root0, Order::Ish);
-                push(y1, Order::Right);
-            }
-        } else if c < lower {
-            // It's basically a constant, so we just need to check where
-            // the constant is in comparison to our targets.
-            push(y1, Order::Right);
-        } else if c > upper {
-            push(y1, Order::Left);
-        } else {
-            push(y1, Order::Ish);
-        }
-        return;
-    }
-
-    let (r_lower, s_lower) = monic_quadratic_roots(scaled_b, scaled_c_lower);
-    let (r_upper, s_upper) = monic_quadratic_roots(scaled_b, scaled_c_upper);
-    //dbg!(r_lower, s_lower, r_upper, s_upper);
-
-    if a > 0.0 {
-        debug_assert!(r_upper <= r_lower || r_lower.is_infinite());
-        debug_assert!(s_lower <= s_upper);
-
-        push(r_upper, Order::Left);
-        push(r_lower, Order::Ish);
-        push(s_lower, Order::Right);
-        push(s_upper, Order::Ish);
-        push(y1, Order::Left);
-    } else {
-        debug_assert!(r_upper >= r_lower || r_upper.is_infinite());
-        debug_assert!(s_lower >= s_upper);
-
-        push(r_lower, Order::Right);
-        push(r_upper, Order::Ish);
-        push(s_upper, Order::Left);
-        push(s_lower, Order::Ish);
-        push(y1, Order::Right);
-    }
 }
 
 /// An approximate horizontal ordering.
@@ -724,18 +481,351 @@ impl Order {
     }
 }
 
+/// An approximate horizontal ordering.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MaybeOrder {
+    /// The first thing is to the right of the second thing.
+    Right,
+    /// The two things are close.
+    Ish,
+    /// The first thing is to the left of the second thing.
+    Left,
+    /// We don't have enough information to tell yet.
+    Unknown,
+}
+
+impl From<Order> for MaybeOrder {
+    fn from(ord: Order) -> Self {
+        match ord {
+            Order::Right => MaybeOrder::Right,
+            Order::Ish => MaybeOrder::Ish,
+            Order::Left => MaybeOrder::Left,
+        }
+    }
+}
+
+impl TryFrom<MaybeOrder> for Order {
+    type Error = ();
+
+    fn try_from(ord: MaybeOrder) -> Result<Self, Self::Error> {
+        match ord {
+            MaybeOrder::Right => Ok(Order::Right),
+            MaybeOrder::Ish => Ok(Order::Ish),
+            MaybeOrder::Left => Ok(Order::Left),
+            MaybeOrder::Unknown => Err(()),
+        }
+    }
+}
+
+/// What direction does the curve go?
+#[derive(Clone, Copy, Debug)]
+pub enum Direction {
+    /// The curve's `x` coordinate is increasing in `t`.
+    Increasing,
+    /// The curve's `x` coordinate is decreasing in `t`.
+    Decreasing,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Bound {
+    Left,
+    Right,
+}
+
+/// A buffer for accumulating ordering comparisons from a [`QuadraticApprox`].
+#[derive(Clone, Debug, Default)]
+pub struct ApproxComparison<const CAP: usize> {
+    /// The order entries.
+    entries: ArrayVec<CurveEntry<MaybeOrder>, CAP>,
+}
+
+/// There are up to 27 of them, because each quadratic comparison can
+/// produce five entries (left, unknown, ish, unknown, right, unknown, ish, unknown, left). And when the
+/// almost-horizontal robustness code kicks in, a curve comparison can
+/// trigger up to three quadratic comparisons.
+type QuadApproxComparison = ApproxComparison<27>;
+
+struct MergedRangeIter<S, T, I, J> {
+    a_iter: I,
+    b_iter: J,
+    a_cur: Option<(f64, S)>,
+    b_cur: Option<(f64, T)>,
+}
+impl<S, T, I, J> MergedRangeIter<S, T, I, J>
+where
+    I: Iterator<Item = (f64, S)>,
+    J: Iterator<Item = (f64, T)>,
+    S: Clone,
+    T: Clone,
+{
+    fn new(mut a: I, mut b: J) -> Self {
+        Self {
+            a_cur: a.next(),
+            b_cur: b.next(),
+            a_iter: a,
+            b_iter: b,
+        }
+    }
+}
+
+impl<S, T, I, J> Iterator for MergedRangeIter<S, T, I, J>
+where
+    I: Iterator<Item = (f64, S)>,
+    J: Iterator<Item = (f64, T)>,
+    S: Clone,
+    T: Clone,
+{
+    type Item = (f64, S, T);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let (Some((a, a_payload)), Some((b, b_payload))) =
+            (self.a_cur.clone(), self.b_cur.clone())
+        {
+            let end = a.min(b);
+            if a == end {
+                self.a_cur = self.a_iter.next();
+            }
+            if b == end {
+                self.b_cur = self.b_iter.next();
+            }
+            Some((end, a_payload, b_payload))
+        } else {
+            None
+        }
+    }
+}
+
+impl<const CAP: usize> ApproxComparison<CAP> {
+    fn push(&mut self, end: f64, order: MaybeOrder) {
+        debug_assert!(self.entries.last().is_none_or(|e| e.end < end));
+        if let Some(e) = self.entries.last_mut()
+            && e.order == order
+        {
+            e.end = end;
+        } else {
+            self.entries.push(CurveEntry { end, order });
+        }
+    }
+
+    fn merge_from<const A: usize, const B: usize>(
+        a: &ApproxComparison<A>,
+        b: &ApproxComparison<B>,
+        merge: impl Fn(MaybeOrder, MaybeOrder) -> MaybeOrder,
+    ) -> Self {
+        let mut a_iter = a.entries.iter();
+        let mut b_iter = b.entries.iter();
+        let mut ret = Self::default();
+        let mut a_cur = a_iter.next();
+        let mut b_cur = b_iter.next();
+
+        while let (Some(a), Some(b)) = (a_cur, b_cur) {
+            let end = a.end.min(b.end);
+            ret.push(end, merge(a.order, b.order));
+            if a.end == end {
+                a_cur = a_iter.next();
+            }
+            if b.end == end {
+                b_cur = b_iter.next();
+            }
+        }
+        ret
+    }
+
+    fn iter(&self, start: f64) -> CurveOrderIter<'_, MaybeOrder> {
+        CurveOrderIter {
+            next: start,
+            iter: self.entries.iter(),
+        }
+    }
+}
+
+/// Partitions the real line according to the sign of `q`. The return value is
+/// `(initially_positive, r0, r1)`, where `r0 < r1`. If `initially_positive`,
+/// the quadratic is positive up to `r0`, then negative up to `r1`, and then
+/// positive again up to infinity.
+///
+/// It is perfectly normal for `r0` or `r1` (or both) to be infinite. For example,
+/// if `r0` is `f64::NEG_INFINITY` and `initially_positive` is `true` it means that
+/// the quadratic is positive up to `f64::NEG_INFINITY` (which is vacuous, really)
+/// and then negative from there until `r1`.
+pub(crate) fn quadratic_signs(q: Quadratic) -> (bool, f64, f64) {
+    let &[c, b, a] = q.coeffs();
+    let disc = b * b - 4.0 * a * c;
+    // The handling of b here is a little confusing, and it has to do with how
+    // the "roots" come out in the linear case. If a is zero, and b is not we
+    // find roots at `-a.signum() * b.signum() * f64::INFINITY` and something
+    // finite. So if a is positive zero and b is positive, the first root we
+    // find will be negative infinity and so we want the sign *after* that first
+    // root to be negative, and so the initial sign should be positive. And if a
+    // is positive zero and b is negative, our first root will be finite and we
+    // want the sign before it to be positive. If a is negative zero then things
+    // swap around, and the summary is that if a is zero and b is not, the initial
+    // sign should be the sign of a. Hooray for signed zero!
+    let initially_negative = a < 0.0
+        || (a == 0.0 && b != 0.0 && a.signum() == -1.0)
+        || (a == 0.0 && b == 0.0 && c < 0.0);
+    let numerator = if disc.is_finite() {
+        if disc <= 0.0 {
+            // There are no sign changes: the sign of `q` is always the sign of `a`.
+            return (!initially_negative, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        } else {
+            // There are two choices for the sign here. This choice gives the
+            // root with larger magnitude, which is better for numerical stability
+            // because we're going to divide by it to find the other root.
+            //
+            // See https://math.stackexchange.com/questions/866331 for details.
+            -0.5 * (b + disc.sqrt().copysign(b))
+        }
+    } else {
+        // We're trying to compute
+        //
+        // b + sqrt(b^2 - 4 a c)
+        //
+        // but the discriminant overflowed, so rewrite it as
+        //
+        // b (1 + sqrt(1 - 4 a c / b^2))
+        //
+        // If the discriminant here overflows it must be because a * c dominates,
+        // especially if we do the computation in this weird order:
+        let scaled_disc = 1.0 - (c / b / b * a) * 4.0;
+        if !scaled_disc.is_finite() {
+            if c * a > 0.0 {
+                // disc must have overflowed to -infinity. There are no real roots.
+                return (!initially_negative, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            } else {
+                // disc must have overflowed to +infinity, meaning that
+                // there are two roots but they're so far out that the
+                // equation is effectively constant. The sign is the opposite
+                // of the leading term's sign: the roots are super far out,
+                // so the effective sign most of the time is opposite of the
+                // sign at infinity.
+                return (initially_negative, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            }
+        }
+        -0.5 * b * (1.0 + scaled_disc.sqrt())
+    };
+
+    let r1 = numerator / a;
+    let r2 = c / numerator;
+    let (r1, r2) = if r1 <= r2 { (r1, r2) } else { (r2, r1) };
+    (!initially_negative, r1, r2)
+}
+
+/// Populates `out` according to the sign of `q`, restricted to
+/// the interval between `y0` and `y1`. `neg` is the value to put
+/// in `out` when `q` is negative, and `pos` is the value to put in
+/// `out` when `q` is positive.
+fn push_quadratic_sign<const CAP: usize, T>(
+    q: Quadratic,
+    neg: Order,
+    pos: Order,
+    y0: f64,
+    y1: f64,
+    out: &mut ArrayVec<CurveEntry<T>, CAP>,
+) where
+    T: PartialEq,
+    Order: Into<T>,
+{
+    let mut push = |end: f64, order: Order| {
+        let order = order.into();
+        debug_assert!(out.last().is_none_or(|e| e.end < end));
+        if let Some(e) = out.last_mut()
+            && e.order == order
+        {
+            e.end = end;
+        } else {
+            out.push(CurveEntry { end, order });
+        }
+    };
+
+    let (initially_positive, r1, r2) = quadratic_signs(q);
+    let (initial_sign, next_sign) = if initially_positive {
+        (pos, neg)
+    } else {
+        (neg, pos)
+    };
+
+    let r1 = r1.min(y1);
+    let r2 = r2.min(y1);
+    if r1 > y0 {
+        push(r1, initial_sign);
+    }
+    if r2 > r1 && r2 > y0 {
+        push(r2, next_sign);
+    }
+    if y1 > r2 {
+        push(y1, initial_sign);
+    }
+}
+
+/// Analyze the sign of a quadratic.
+///
+/// Consider the quadratic equation `q(y)` for `y` between `y0` and `y1`, and some
+/// thresholds `lower < upper`. We consider the quadratic "less" if it's smaller than `lower`,
+/// "greater" if it's bigger than `upper`, and "unknown" if it's between the two thresholds.
+/// We push the results of this sign analysis to `out`.
+fn push_two_level_quadratic_signs(
+    q: Quadratic,
+    lower: f64,
+    upper: f64,
+    y0: f64,
+    y1: f64,
+    out: &mut QuadApproxComparison,
+) {
+    debug_assert!(lower < upper);
+
+    let mut push = |end: f64, order: MaybeOrder| {
+        if end > y0
+            && out
+                .entries
+                .last()
+                .is_none_or(|last| last.end < y1 && last.end < end)
+        {
+            out.push(end.min(y1), order);
+        }
+    };
+    let lower_q = raise_quadratic(q, -lower);
+    let upper_q = raise_quadratic(q, -upper);
+
+    let (lower_initially_positive, r_lower, s_lower) = quadratic_signs(lower_q);
+    let (upper_initially_positive, r_upper, s_upper) = quadratic_signs(upper_q);
+    // dbg!(r_lower, s_lower, r_upper, s_upper);
+
+    use MaybeOrder::*;
+    if upper_initially_positive {
+        debug_assert!(r_upper <= r_lower || r_lower.is_infinite());
+        debug_assert!(s_lower <= s_upper);
+
+        push(r_upper, Left);
+        push(r_lower, Unknown);
+        push(s_lower, Right);
+        push(s_upper, Unknown);
+    } else {
+        debug_assert!(r_upper >= r_lower || r_upper.is_infinite());
+        debug_assert!(s_lower >= s_upper);
+
+        push(r_lower, Right);
+        push(r_upper, Unknown);
+        push(s_upper, Left);
+        push(s_lower, Unknown);
+    }
+    let final_sign = if upper_initially_positive && lower_initially_positive {
+        Left
+    } else if !upper_initially_positive && !lower_initially_positive {
+        Right
+    } else {
+        Unknown
+    };
+    push(y1, final_sign);
+}
+
 /// An axis-aligned quadratic approximation to a cubic Bézier.
 ///
 /// The quadratic here gives `y` as a function of `x`.
 #[derive(Clone, Copy, Debug)]
-pub struct EstParab {
-    /// The constant coefficient of the quadratic approximation.
-    /// (TODO: consider re-using [`Quadratic`] here)
-    pub c0: f64,
-    /// The linear coefficient of the quadratic approximation.
-    pub c1: f64,
-    /// The quadratic coefficient of the quadratic approximation.
-    pub c2: f64,
+pub struct QuadraticApprox {
+    /// The quadratic approximation.
+    pub q: Quadratic,
     /// The amount by which the approximation undershoots the real
     /// value. Always non-positive.
     ///
@@ -756,9 +846,25 @@ pub struct EstParab {
     /// To be precise, the true `x` coordinate of the curve we're
     /// approximating will be at most `<quadratic approx> + dmax`.
     pub dmax: f64,
+    /// If non-`None`, this is an approximation to part of curve that is
+    /// almost-horizontal, and which needs a little extra care in collision
+    /// detection to account for the fact that a small `y` error in subdividing
+    /// the curve might have led to a large `x` error.
+    pub almost_horiz: Option<(Direction, f64, f64)>,
 }
 
-impl EstParab {
+fn raise_quadratic(q: Quadratic, c: f64) -> Quadratic {
+    let &[c_old, b, a] = q.coeffs();
+    Quadratic::new([c_old + c, b, a])
+}
+
+// Returns the quadratic representing `q(y - shift)`.
+fn shift_quadratic(q: Quadratic, shift: f64) -> Quadratic {
+    let &[c, b, a] = q.coeffs();
+    Quadratic::new([c + a * shift * shift - b * shift, b - 2.0 * shift * a, a])
+}
+
+impl QuadraticApprox {
     /// Compute an approximation for a cubic Bézier, which we assume to be
     /// monotonically increasing in `y`.
     ///
@@ -771,103 +877,310 @@ impl EstParab {
     /// the y range is small *and* the y coordinates are large, because then
     /// translation would make them all small), and the first effect can be
     /// mitigated by rescaling.
-    pub fn from_cubic(c: CubicBez) -> Self {
-        let seg = PathSeg::Cubic(c);
-        let close_seg = PathSeg::Line(Line::new(c.p3, c.p0));
-        let area = seg.area() + close_seg.area();
-        let dy = c.p3.y - c.p0.y;
-        // Note: this solution gives 0 error at endpoints. Arguably
-        // a better solution would be based on mean / moments.
-        let c2 = -6. * area / dy.powi(3);
-        let c1 = (c.p3.x - c.p0.x - (c.p3.y.powi(2) - c.p0.y.powi(2)) * c2) / dy;
-        let c0 = c.p0.x - c1 * c.p0.y - c2 * c.p0.y.powi(2);
-        /*
-        println!("{} {} {}", c0, c1, c2);
-        let a = Affine::new([500., 0., 0., 500., 550., 10.]);
-        print_svg(c);
-        for i in 0..=10 {
-            let t = i as f64 / 10.0;
-            let y = c.p0.lerp(c.p3, t).y;
-            let x = c0 + c1 * y + c2 * y * y;
-            let p = a * Point::new(x, y);
-            println!("  <circle cx=\"{}\" cy=\"{}\" r=\"3\" />", p.x, p.y);
-        }
-        */
-        // Hybrid bezier concept from North Masters thesis
-        let q0 = QuadBez::new(c.p0, c.p0.lerp(c.p1, 1.5), c.p3);
-        let q1 = QuadBez::new(c.p0, c.p3.lerp(c.p2, 1.5), c.p3);
-        //print_svg(q0.raise());
-        //print_svg(q1.raise());
-        let mut dmin = 0.0f64;
-        let mut dmax = 0.0f64;
-        for q in [&q0, &q1] {
-            // Solve tangency with estimated parabola
-            // Maybe this should be a separate function?
-            let params = quad_parameters(*q);
-            let dparams = (params.1, 2. * params.2);
-            // d.qy/dt * dpara.x/dy - dq.x/dt = 0
-            // para.x = c0 + c1 * x + c2 * x^2
-            // dpara.x/dy = c1 + 2 * c2 * x = d0 + d1 * x
-            let d0 = c1;
-            let d1 = 2. * c2;
-            let dxdt0 = d0 + d1 * params.0.y;
-            let dxdt1 = d1 * params.1.y;
-            let dxdt2 = d1 * params.2.y;
-            let f0 = dparams.0.y * dxdt0 - dparams.0.x;
-            let f1 = dparams.0.y * dxdt1 + dparams.1.y * dxdt0 - dparams.1.x;
-            let f2 = dparams.0.y * dxdt2 + dparams.1.y * dxdt1;
-            let f3 = dparams.1.y * dxdt2;
+    pub fn from_cubic(c: CubicBez, almost_horiz: Option<Direction>) -> Self {
+        let q = fit_quadratic(c);
+        let &[c0, c1, c2] = q.coeffs();
 
-            // I think this is the same as what's above, just re-derived because I didn't follow it...
-            // let f0 = 2.0 * params.0.y * params.1.y * c2 + params.1.y * c1 - params.1.x;
-            // let f1 = 2.0 * params.1.y * params.1.y * c2
-            //     + 4.0 * params.0.y * params.2.y * c2
-            //     + 2.0 * params.2.y * c1
-            //     - 2.0 * params.2.x;
-            // let f2 = 2.0 * params.1.y * params.2.y * c2 + 4.0 * params.1.y * params.2.y * c2;
-            // let f3 = 4.0 * params.2.y * params.2.y * c2;
-            for t in solve_cubic_in_unit_interval(f0, f1, f2, f3) {
-                if (0.0..=1.0).contains(&t) {
-                    let p = q.eval(t);
-                    let x = p.x - (c0 + c1 * p.y + c2 * p.y.powi(2));
-                    dmin = dmin.min(x);
-                    dmax = dmax.max(x);
-                }
-                //println!("t = {}, pt = {:?}", t, q.eval(t));
-            }
+        // To compare the polynomial c0 + c1 y + c2 y^2 to our Bezier curve,
+        // we reparametrize it in t by expanding out the cubic y(t). This
+        // gives a degree-6 polynomial, and then we subtract off x(t) to
+        // find the error.
+        let y = cubic_from_bez_y(c);
+        let x = cubic_from_bez_x(c);
+        let [y0, y1, y2, y3] = *y.coeffs();
+        let [x0, x1, x2, x3] = *x.coeffs();
+        let error = Poly::new([
+            c0 + c1 * y0 + c2 * y0 * y0 - x0,
+            c1 * y1 + c2 * (2.0 * y0 * y1) - x1,
+            c1 * y2 + c2 * (2.0 * y0 * y2 + y1 * y1) - x2,
+            c1 * y3 + c2 * 2.0 * (y0 * y3 + y1 * y2) - x3,
+            c2 * (2.0 * y1 * y3 + y2 * y2),
+            c2 * 2.0 * y2 * y3,
+            c2 * y3 * y3,
+        ]);
+        let extrema = error.deriv().roots_between(0.0, 1.0, 1e-8);
+
+        // Errors at the endpoints. These could also be computed more slowly
+        // as -error.eval(0.0) and -error.eval(1.0).
+        let err0 = c.p0.x - q.eval(c.p0.y);
+        let err1 = c.p3.x - q.eval(c.p3.y);
+
+        let mut dmin = 0.0f64.min(err0).min(err1);
+        let mut dmax = 0.0f64.max(err0).max(err1);
+
+        for t in extrema {
+            let e = -error.eval(t);
+            dmin = dmin.min(e);
+            dmax = dmax.max(e);
         }
-        //println!("dmin = {}, dmax = {}", dmin, dmax);
-        EstParab {
-            c0,
-            c1,
-            c2,
+
+        QuadraticApprox {
+            q,
             dmin,
             dmax,
+            almost_horiz: almost_horiz.map(|d| (d, c.p0.x, c.p3.x)),
         }
+    }
+
+    /// Translate this quadratic approximation in y.
+    pub fn shift_y(&self, amount: f64) -> Self {
+        Self {
+            q: shift_quadratic(self.q, amount),
+            ..*self
+        }
+    }
+
+    fn initial_bound(&self, which: Bound, tolerance: f64) -> Option<Quadratic> {
+        match (self.almost_horiz, which) {
+            (Some((Direction::Increasing, x, _)), Bound::Left) => {
+                Some(Quadratic::new([x - tolerance, 0.0, 0.0]))
+            }
+            (Some((Direction::Decreasing, x, _)), Bound::Right) => {
+                Some(Quadratic::new([x + tolerance, 0.0, 0.0]))
+            }
+            _ => None,
+        }
+    }
+
+    fn final_bound(&self, which: Bound, tolerance: f64) -> Option<Quadratic> {
+        match (self.almost_horiz, which) {
+            (Some((Direction::Increasing, _, x)), Bound::Right) => {
+                Some(Quadratic::new([x + tolerance, 0.0, 0.0]))
+            }
+            (Some((Direction::Decreasing, _, x)), Bound::Left) => {
+                Some(Quadratic::new([x - tolerance, 0.0, 0.0]))
+            }
+            _ => None,
+        }
+    }
+
+    fn middle_bound(&self, which: Bound, tolerance: f64, outer_bound: bool) -> Quadratic {
+        let shift = match (self.almost_horiz, which) {
+            (Some((Direction::Increasing, ..)), Bound::Right)
+            | (Some((Direction::Decreasing, ..)), Bound::Left) => -tolerance,
+            (Some((Direction::Increasing, ..)), Bound::Left)
+            | (Some((Direction::Decreasing, ..)), Bound::Right) => tolerance,
+            _ => 0.0,
+        };
+        let factor = if outer_bound { 1.0 } else { -1.0 };
+        let raise = match which {
+            Bound::Left => factor * self.dmin - tolerance,
+            Bound::Right => factor * self.dmax + tolerance,
+        };
+        shift_quadratic(raise_quadratic(self.q, raise), shift)
+    }
+
+    #[allow(dead_code)]
+    fn compare(
+        &self,
+        other: &QuadraticApprox,
+        sure_tolerance: f64,
+        ish_tolerance: f64,
+        y0: f64,
+        y1: f64,
+    ) -> QuadApproxComparison {
+        if self.almost_horiz.is_none() && other.almost_horiz.is_none() {
+            let diff = *other - *self;
+            let mut out = QuadApproxComparison::default();
+            push_two_level_quadratic_signs(
+                diff.q,
+                -diff.dmax - sure_tolerance,
+                -diff.dmin + sure_tolerance,
+                y0,
+                y1,
+                &mut out,
+            );
+            return out;
+        }
+
+        use MaybeOrder::*;
+        let our_right_their_left = self.compare_one_side(other, sure_tolerance, y0, y1, true);
+        let their_right_our_left = other.compare_one_side(self, sure_tolerance, y0, y1, true);
+        let sure_order = QuadApproxComparison::merge_from(
+            &our_right_their_left,
+            &their_right_our_left,
+            |ortl, trol| match (ortl, trol) {
+                (Left, _) => {
+                    debug_assert_eq!(trol, Ish);
+                    Left
+                }
+                (_, Left) => {
+                    debug_assert_eq!(ortl, Ish);
+                    Right
+                }
+                _ => Ish,
+            },
+        );
+
+        let our_right_their_left = self.compare_one_side(other, ish_tolerance, y0, y1, false);
+        let their_right_our_left = other.compare_one_side(self, ish_tolerance, y0, y1, false);
+        let ish_order = QuadApproxComparison::merge_from(
+            &our_right_their_left,
+            &their_right_our_left,
+            |ortl, trol| match (ortl, trol) {
+                (Left, _) => Left,
+                (_, Left) => Right,
+                _ => Ish,
+            },
+        );
+
+        QuadApproxComparison::merge_from(&sure_order, &ish_order, |sure, ish| match (sure, ish) {
+            (MaybeOrder::Left | MaybeOrder::Right, _) => sure,
+            (_, MaybeOrder::Ish) => MaybeOrder::Ish,
+            _ => MaybeOrder::Unknown,
+        })
+    }
+
+    fn compare_one_side(
+        &self,
+        other: &QuadraticApprox,
+        tolerance: f64,
+        mut y0: f64,
+        y1: f64,
+        outer_bound: bool,
+    ) -> QuadApproxComparison {
+        let mut buf = ApproxComparison::default();
+        let r = self.initial_bound(Bound::Right, tolerance);
+        let l = other.initial_bound(Bound::Left, tolerance);
+        if r.is_some() || l.is_some() {
+            let r = r.unwrap_or_else(|| self.middle_bound(Bound::Right, tolerance, outer_bound));
+            let l = l.unwrap_or_else(|| other.middle_bound(Bound::Left, tolerance, outer_bound));
+            let end = (y0 + tolerance).min(y1);
+            push_quadratic_sign(r - l, Order::Left, Order::Ish, y0, end, &mut buf.entries);
+            y0 = end;
+        }
+
+        let r = self.final_bound(Bound::Right, tolerance);
+        let l = other.final_bound(Bound::Left, tolerance);
+        let end = if r.is_some() || l.is_some() {
+            (y1 - tolerance).max(y0)
+        } else {
+            y1
+        };
+
+        if end > y0 {
+            let r = self.middle_bound(Bound::Right, tolerance, outer_bound);
+            let l = other.middle_bound(Bound::Left, tolerance, outer_bound);
+            push_quadratic_sign(r - l, Order::Left, Order::Ish, y0, end, &mut buf.entries);
+            y0 = end;
+        }
+
+        if y0 < y1 {
+            let r = r.unwrap_or_else(|| self.middle_bound(Bound::Right, tolerance, outer_bound));
+            let l = l.unwrap_or_else(|| other.middle_bound(Bound::Left, tolerance, outer_bound));
+            push_quadratic_sign(r - l, Order::Left, Order::Ish, y0, y1, &mut buf.entries);
+        }
+
+        buf
     }
 
     #[cfg(test)]
     fn eval(&self, y: f64) -> f64 {
-        self.c0 + self.c1 * y + self.c2 * y * y
-    }
-
-    fn max_param(&self) -> f64 {
-        self.c0.abs().max(self.c1.abs()).max(self.c2.abs())
+        self.q.eval(y)
     }
 }
 
-impl std::ops::Sub for EstParab {
+impl std::ops::Sub for QuadraticApprox {
     type Output = Self;
 
     fn sub(self, other: Self) -> Self {
-        EstParab {
-            c0: self.c0 - other.c0,
-            c1: self.c1 - other.c1,
-            c2: self.c2 - other.c2,
+        // Subtracting quadratic approximations is only a valid way of comparing
+        // them if the extra almost-horizontal robustness stuff is inactive.
+        debug_assert!(self.almost_horiz.is_none() && other.almost_horiz.is_none());
+
+        QuadraticApprox {
+            q: self.q - other.q,
             dmin: self.dmin - other.dmax,
             dmax: self.dmax - other.dmin,
+            almost_horiz: None,
         }
     }
+}
+
+// Find a quadratic passing through the given points. The x's are assuming to be
+// in strictly increasing order (and if they are close to one another, this will
+// be numerically unstable).
+fn interpolate_quadratic(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> Quadratic {
+    debug_assert!(x0 < x1 && x1 < x2);
+
+    // If we took reciprocals here, we could eliminate some divisions (at the cost of some accuracy).
+    let dx10 = x1 - x0;
+    let dx21 = x2 - x1;
+    let dx20 = x2 - x0;
+
+    // We use the Lagrange basis functions. These are their coefficients, constant terms first.
+    // We pre-scale by their interpolation coefficients, just to group multiplications more efficiently.
+    // As a result, ell0 is the polynomial with ell0(x0) = y0, ell0(x1) = 0, ell0(x2) = 0.
+    // ell0 = y0 (x - x1) (x - x2) / ((x0 - x1) (x0 - x2))
+    let denom0 = dx10 * dx20;
+    let factor0 = y0 / denom0;
+    let ell0 = [x1 * x2 * factor0, -(x1 + x2) * factor0, factor0];
+
+    // ell1 = y1 (x - x0) (x - x2) / ((x1 - x0) (x1 - x2))
+    let denom1 = -dx10 * dx21;
+    let factor1 = y1 / denom1;
+    let ell1 = [x0 * x2 * factor1, -(x0 + x2) * factor1, factor1];
+
+    // ell2 = y2 (x - x0) (x - x1) / ((x2 - x0) (x2 - x1))
+    let denom2 = dx21 * dx20;
+    let factor2 = y2 / denom2;
+    let ell2 = [x0 * x1 * factor2, -(x0 + x1) * factor2, factor2];
+
+    Quadratic::new([
+        ell0[0] + ell1[0] + ell2[0],
+        ell0[1] + ell1[1] + ell2[1],
+        ell0[2] + ell1[2] + ell2[2],
+    ])
+}
+
+fn fit_quadratic(c: CubicBez) -> Quadratic {
+    let t0 = 0.0;
+    let t1 = 0.3;
+    let t2 = 0.7;
+    let t3 = 1.0;
+
+    let p0 = c.eval(t0);
+    let p1 = c.eval(t1);
+    let p2 = c.eval(t2);
+    let p3 = c.eval(t3);
+
+    // For very short (or almost horizontal) segments the interpolation is too
+    // unstable. In that case, just take a chord.
+    if p1.y - p0.y < 1e-12 || p2.y - p1.y < 1e-12 {
+        // p0.x * (y - p3.y) / (p0.y - p3.y)
+        // + p3.x * (y - p0.y) / (p3.y - p0.y)
+        return Quadratic::new([
+            (p0.x * p3.y - p3.x * p0.y) / (p3.y - p0.y),
+            (p3.x - p0.x) / (p3.y - p0.y),
+            0.0,
+        ]);
+    }
+
+    let p = interpolate_quadratic(p0.y, p0.x, p1.y, p1.x, p2.y, p2.x);
+    let q = interpolate_quadratic(p0.y, 1.0, p1.y, -1.0, p2.y, 1.0);
+
+    // Note that the denominator won't be small (assuming that p0.y, p1.y, p2.y,
+    // p3.y are ordered), because q(p2.y) is 1, and q has already had two sign
+    // changes before p2.y, so it can't change sign again.
+    let e = (p.eval(p3.y) - p3.x) / (q.eval(p3.y) + 1.0);
+
+    let p = p.coeffs();
+    let q = q.coeffs();
+    Quadratic::new([p[0] - q[0] * e, p[1] - q[1] * e, p[2] - q[2] * e])
+}
+
+#[allow(dead_code)]
+fn fit_quadratic_with_endpoints_and_area(c: CubicBez) -> Quadratic {
+    let seg = PathSeg::Cubic(c);
+    let close_seg = PathSeg::Line(Line::new(c.p3, c.p0));
+    let area = seg.area() + close_seg.area();
+    let dy = c.p3.y - c.p0.y;
+    // Note: this solution gives 0 error at endpoints. Arguably
+    // a better solution would be based on mean / moments.
+    let c2 = -6. * area / dy.powi(3);
+    let c1 = (c.p3.x - c.p0.x - (c.p3.y.powi(2) - c.p0.y.powi(2)) * c2) / dy;
+    let c0 = c.p0.x - c1 * c.p0.y - c2 * c.p0.y.powi(2);
+    Quadratic::new([c0, c1, c2])
 }
 
 /// Get the parameters such that the curve can be represented by the following formula:
@@ -877,83 +1190,6 @@ pub fn quad_parameters(q: QuadBez) -> (Vec2, Vec2, Vec2) {
     let c1 = (q.p1 - q.p0) * 2.0;
     let c2 = c0 - q.p1.to_vec2() * 2.0 + q.p2.to_vec2();
     (c0, c1, c2)
-}
-
-fn with_rotation(
-    c0: CubicBez,
-    c1: CubicBez,
-    y0: f64,
-    y1: f64,
-    tolerance: f64,
-    accuracy: f64,
-    out: &mut CurveOrder,
-) -> bool {
-    let dx0 = c0.p3.x - c0.p0.x;
-    let dx1 = c1.p3.x - c1.p0.x;
-    let dy = y1 - y0;
-
-    if dx0.signum() != dx1.signum() {
-        return false;
-    }
-    if dx0.abs() < dy * 16.0 || dx1.abs() < dy * 16.0 {
-        return false;
-    }
-
-    let center = kurbo::Point::new((c0.p0.x + c0.p3.x) / 2.0, (y0 + y1) / 2.0);
-    let theta = if dx0 > 0.0 {
-        std::f64::consts::FRAC_PI_4
-    } else {
-        -std::f64::consts::FRAC_PI_4
-    };
-    let transform = Affine::rotate_about(theta, center);
-    let c0_rot = transform * c0;
-    let c1_rot = transform * c1;
-
-    // Check that they're still y-monotonic after rotation (false negatives are allowed).
-    if c0_rot.p1.y < c0_rot.p0.y || c0_rot.p2.y < c0_rot.p1.y || c0_rot.p3.y < c0_rot.p2.y {
-        return false;
-    }
-    if c1_rot.p1.y < c1_rot.p0.y || c1_rot.p2.y < c1_rot.p1.y || c1_rot.p3.y < c1_rot.p2.y {
-        return false;
-    }
-
-    let y0_rot = c0_rot.p0.y.max(c1_rot.p0.y);
-    let y1_rot = c0_rot.p3.y.min(c1_rot.p3.y);
-
-    if y0_rot >= y1_rot {
-        let order = if c0.p0.x < c1.p0.x - tolerance {
-            Order::Left
-        } else if c0.p0.x > c1.p0.x + tolerance {
-            Order::Right
-        } else {
-            Order::Ish
-        };
-        out.push(y1, order);
-        return true;
-    }
-
-    let mut order_rot = CurveOrder::new(y0_rot);
-    //dbg!(c0_rot, c1_rot, y0_rot, y1_rot);
-    intersect_cubics_rec(
-        c0_rot,
-        c1_rot,
-        y0_rot,
-        y1_rot,
-        tolerance,
-        accuracy,
-        &mut order_rot,
-    );
-
-    //dbg!(&order_rot);
-    for (_new_y0, new_y1, order) in order_rot.iter() {
-        let x1 = (solve_x_for_y(c0_rot, new_y1) + solve_x_for_y(c1_rot, new_y1)) / 2.0;
-        let p1 = transform.inverse() * kurbo::Point::new(x1, new_y1);
-        out.push(p1.y.clamp(y0, y1), order);
-    }
-    //dbg!(&out);
-    out.cmps.last_mut().unwrap().end = y1;
-
-    true
 }
 
 fn l_infty_distance(p0: Point, p1: Point) -> f64 {
@@ -967,127 +1203,127 @@ fn max_distance(c0: CubicBez, c1: CubicBez) -> f64 {
         .max(l_infty_distance(c0.p3, c1.p3))
 }
 
+#[derive(Clone, Debug)]
+struct CubicParams {
+    c: CubicBez,
+    dir: Option<Direction>,
+    approx: QuadraticApprox,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn intersect_cubics_rec(
-    orig_c0: CubicBez,
-    orig_c1: CubicBez,
+    cubic0: &CubicParams,
+    cubic1: &CubicParams,
+    use_precomputed_approx: bool,
     y0: f64,
     y1: f64,
-    tolerance: f64,
-    accuracy: f64,
+    sure_tolerance: f64,
+    ish_tolerance: f64,
     out: &mut CurveOrder,
+    status: MetricsStatus,
 ) {
     // eprintln!("recursing to {y0}..{y1}");
-    let mut c0 = y_subsegment(orig_c0, y0, y1);
-    let mut c1 = y_subsegment(orig_c1, y0, y1);
+    let mut c0 = y_subsegment(cubic0.c, y0, y1);
+    let mut c1 = y_subsegment(cubic1.c, y0, y1);
     // dbg!(c0, orig_c0);
     // dbg!(c1, orig_c1);
 
-    if max_distance(c0, c1) <= tolerance {
-        out.push(y1, Order::Ish);
+    if max_distance(c0, c1) <= ish_tolerance {
+        out.push(y1, Order::Ish, status);
         return;
     }
-    if y1 - y0 < accuracy {
+    if y1 - y0 < ish_tolerance {
         // For very short intervals there's some numerical instability in constructing the
         // approximating quadratics, so we just do a coarser comparison based on bounding
         // boxes.
         let b0 = Shape::bounding_box(&c0);
         let b1 = Shape::bounding_box(&c1);
-        let order = if b1.min_x() >= b0.max_x() + tolerance {
+        let order = if b1.min_x() >= b0.max_x() + ish_tolerance {
             Order::Left
-        } else if b0.min_x() >= b1.max_x() + tolerance {
+        } else if b0.min_x() >= b1.max_x() + ish_tolerance {
             Order::Right
         } else {
             Order::Ish
         };
-        out.push(y1, order);
-        return;
-    }
-    if with_rotation(c0, c1, y0, y1, tolerance, accuracy, out) {
-        debug_assert_eq!(out.cmps.last().unwrap().end, y1);
+        out.push(y1, order, status);
         return;
     }
 
     // If the y coordinates are very off-center, the quadratic coefficients become
     // large and cause instability. So we re-center and then compensate afterwards.
     let y_mid = (y0 + y1) / 2.0;
-    let y_unscale = (y1 - y0).max(1.0);
-    //let y_unscale = 1.0f64;
-    let y_scale = y_unscale.recip();
-    c0.p0.y = (c0.p0.y - y_mid) * y_scale;
-    c0.p1.y = (c0.p1.y - y_mid) * y_scale;
-    c0.p2.y = (c0.p2.y - y_mid) * y_scale;
-    c0.p3.y = (c0.p3.y - y_mid) * y_scale;
-    c1.p0.y = (c1.p0.y - y_mid) * y_scale;
-    c1.p1.y = (c1.p1.y - y_mid) * y_scale;
-    c1.p2.y = (c1.p2.y - y_mid) * y_scale;
-    c1.p3.y = (c1.p3.y - y_mid) * y_scale;
+    c0.p0.y -= y_mid;
+    c0.p1.y -= y_mid;
+    c0.p2.y -= y_mid;
+    c0.p3.y -= y_mid;
+    c1.p0.y -= y_mid;
+    c1.p1.y -= y_mid;
+    c1.p2.y -= y_mid;
+    c1.p3.y -= y_mid;
 
-    let ep0 = EstParab::from_cubic(c0);
-    // println!("making ep1");
-    let ep1 = EstParab::from_cubic(c1);
-    // println!("done with ep1");
-    let mut dep = ep1 - ep0;
+    // TODO: document the precomputed approximation
+    let (ep0, ep1) = if use_precomputed_approx {
+        let orig_y_mid0 = (cubic0.c.p0.y + cubic0.c.p3.y) / 2.0;
+        let orig_y_mid1 = (cubic1.c.p0.y + cubic1.c.p3.y) / 2.0;
+        (
+            cubic0.approx.shift_y(orig_y_mid0 - y_mid),
+            cubic1.approx.shift_y(orig_y_mid1 - y_mid),
+        )
+    } else {
+        (
+            QuadraticApprox::from_cubic(c0, cubic0.dir),
+            QuadraticApprox::from_cubic(c1, cubic1.dir),
+        )
+    };
 
-    // If the quadratic coefficient is too large (which happens for
-    // almost-horizontal pieces), we can't really trust the accuracy estimates,
-    // so pad them a little.
-    let max_coeff = ep0.max_param().max(ep1.max_param());
-    let err = max_coeff * 1e-12;
-    dep.dmax += err;
-    dep.dmin -= err;
-    // dbg!(ep0);
-    // dbg!(ep1);
-    // dbg!(dep);
-    // ep1.brute_force_d(c1);
-    let mut scratch = CurveOrder::new(y0 - y_mid);
-    push_quadratic_signs(
-        dep.c2,
-        dep.c1,
-        dep.c0,
-        -dep.dmax - tolerance,
-        -dep.dmin + tolerance,
-        (y0 - y_mid) * y_scale,
-        (y1 - y_mid) * y_scale,
-        &mut scratch,
-    );
+    //let mut scratch = CurveOrder::new((y0 - y_mid) * y_scale);
+    let mut signs = ep0.compare(&ep1, sure_tolerance, ish_tolerance, y0 - y_mid, y1 - y_mid);
+
+    // dbg!(orig_c0, orig_c1, ep0, ep1, y0, y1, &signs);
+    // for (y0, y1, order) in signs.iter((y0 - y_mid) * y_scale) {
+    //     dbg!(y0, y1, order);
+    //     match order {
+    //         MaybeOrder::Right => {
+    //             debug_assert!(solve_x_for_y(c0, y0) > solve_x_for_y(c1, y0));
+    //             debug_assert!(dbg!(solve_x_for_y(c0, y1)) > dbg!(solve_x_for_y(c1, y1)));
+    //         }
+    //         MaybeOrder::Left => {
+    //             debug_assert!(solve_x_for_y(c0, y0) < solve_x_for_y(c1, y0));
+    //             debug_assert!(solve_x_for_y(c0, y1) < solve_x_for_y(c1, y1));
+    //         }
+    //         _ => {}
+    //     }
+    // }
 
     // Re-center the roots. It's important that the starting and ending positions
     // have no rounding error, so deal with them separately.
-    //dbg!(&scratch);
-    scratch.start = y0;
-    for entry in &mut scratch.cmps {
-        entry.end = (entry.end * y_unscale + y_mid).clamp(y0, y1);
+    for entry in &mut signs.entries {
+        entry.end = (entry.end + y_mid).clamp(y0, y1);
     }
-    scratch.cmps.last_mut().unwrap().end = y1;
-    //dbg!(&scratch);
+    signs.entries.last_mut().unwrap().end = y1;
 
-    // As an extra debug check, we do some point evaluations of our curves and
-    // check that they agree with the orders we've assigned. First, add some error
-    // bars in the y direction.
-    for (new_y0, new_y1, order) in scratch.clone().with_y_slop(accuracy).iter() {
-        // dbg!(new_y0, new_y1, order);
-        // dbg!(ep0.eval(new_y0 - y_mid));
-        // dbg!(ep1.eval(new_y0 - y_mid));
-        // dbg!(solve_x_for_y(c0, new_y0 - y_mid));
-        // dbg!(solve_x_for_y(orig_c0, new_y0));
-        // dbg!(solve_x_for_y(orig_c1, new_y0));
-        // dbg!(solve_t_for_y(orig_c0, new_y1));
-        // let t = solve_t_for_y(orig_c1, new_y1);
-        // dbg!(ep0.eval(dbg!(orig_c1.eval(t).y)));
-        // dbg!(orig_c1);
-        // let t = solve_t_for_y(c0, new_y0);
-        // dbg!(t);
-        if order == Order::Left {
-            debug_assert!(solve_x_for_y(orig_c0, new_y0) < solve_x_for_y(orig_c1, new_y0));
-            debug_assert!(solve_x_for_y(orig_c0, new_y1) < solve_x_for_y(orig_c1, new_y1));
-        } else if order == Order::Right {
-            debug_assert!(solve_x_for_y(orig_c0, new_y0) > solve_x_for_y(orig_c1, new_y0));
-            debug_assert!(solve_x_for_y(orig_c0, new_y1) > solve_x_for_y(orig_c1, new_y1));
+    for (y0, y1, order) in signs.iter(y0) {
+        match order {
+            MaybeOrder::Right => {
+                debug_assert!(solve_x_for_y(cubic0.c, y0) > solve_x_for_y(cubic1.c, y0));
+                debug_assert!(solve_x_for_y(cubic0.c, y1) > solve_x_for_y(cubic1.c, y1));
+            }
+            MaybeOrder::Left => {
+                debug_assert!(solve_x_for_y(cubic0.c, y0) < solve_x_for_y(cubic1.c, y0));
+                debug_assert!(solve_x_for_y(cubic0.c, y1) < solve_x_for_y(cubic1.c, y1));
+            }
+            _ => {}
         }
     }
 
-    //println!("ep1 - ep0 = {:?}", dep);
-    for (new_y0, new_y1, order) in scratch.iter() {
+    for (new_y0, new_y1, order) in signs.iter(y0) {
+        // It's possible to end up with empty intervals: even though they're non-empty
+        // when we construct them, scaling and rounding can make them empty. This case
+        // could do with more thought, but for now we just ignore empty ones. The main
+        // effect here is probably that we delete a tiny "ish" interval around a crossing.
+        if new_y0 == new_y1 {
+            continue;
+        }
         // dbg!(new_y0, new_y1, order);
         // dbg!(
         //     solve_x_for_y(orig_c0, new_y0),
@@ -1097,7 +1333,9 @@ fn intersect_cubics_rec(
         //     solve_x_for_y(orig_c0, new_y1),
         //     solve_x_for_y(orig_c1, new_y1)
         // );
-        if order == Order::Ish {
+        if let Ok(order) = order.try_into() {
+            out.push(new_y1, order, status);
+        } else {
             let mid = 0.5 * (new_y0 + new_y1);
 
             // We test the difference between y1 and y0, not new_y1 and new_y0.
@@ -1106,25 +1344,171 @@ fn intersect_cubics_rec(
             // "ish" interval that's just an artifact. In this case, new_y0 and new_y1
             // will be very close, but we'll recurse one more time to get a better
             // quadratic approximation.
-            //
-            // TODO: investigate fuzz/artifacts/curve_order/crash-bee7187920a9fe9e38bbf40ce6ff8cd80774c7a7
-            // more closely. It seems to recurse more than it should...
-            if y1 - y0 <= accuracy || dep.dmax - dep.dmin <= accuracy {
-                out.push(new_y1, order);
+            if y1 - y0 <= ish_tolerance
+                || (ep0.dmax + ep1.dmax <= 2.0 * ish_tolerance
+                    && ep0.dmin + ep1.dmin >= -2.0 * ish_tolerance)
+            {
+                out.push(new_y1, Order::Ish, status);
             } else if new_y1 - new_y0 < 0.5 * (y1 - y0) {
-                intersect_cubics_rec(orig_c0, orig_c1, new_y0, new_y1, tolerance, accuracy, out);
+                intersect_cubics_rec(
+                    cubic0,
+                    cubic1,
+                    false,
+                    new_y0,
+                    new_y1,
+                    sure_tolerance,
+                    ish_tolerance,
+                    out,
+                    status.bump(),
+                );
             } else {
                 // eprintln!(
                 //     "recursing because interval didn't shrink: {y0} - {new_y0} - {new_y1} - {y1}, error = {}, scratch {:?}, x slope {}",
                 //     dep.dmax - dep.dmin, scratch,
                 //     (c0.p3.x - c0.p0.x) / (y1 - y0)
                 // );
-                intersect_cubics_rec(orig_c0, orig_c1, new_y0, mid, tolerance, accuracy, out);
-                intersect_cubics_rec(orig_c0, orig_c1, mid, new_y1, tolerance, accuracy, out);
+                intersect_cubics_rec(
+                    cubic0,
+                    cubic1,
+                    false,
+                    new_y0,
+                    mid,
+                    sure_tolerance,
+                    ish_tolerance,
+                    out,
+                    status.bump(),
+                );
+                intersect_cubics_rec(
+                    cubic0,
+                    cubic1,
+                    false,
+                    mid,
+                    new_y1,
+                    sure_tolerance,
+                    ish_tolerance,
+                    out,
+                    status.bump(),
+                );
             }
-        } else {
-            out.push(new_y1, order);
         }
+    }
+}
+
+/// A decomposition of a cubic Bezier into almost-horizontal and not-almost-horizontal pieces.
+#[derive(Clone, Debug, Default)]
+pub struct AlmostHorizontalDecomposition {
+    pieces: ArrayVec<CubicParams, 6>,
+}
+
+impl AlmostHorizontalDecomposition {
+    /// Decompose a cubic into almost-horizontal and not-almost-horizontal pieces.
+    ///
+    /// The cubic `c` must be (approximately) y-monotone and must not be completely horizontal.
+    pub fn from_monotone_cubic(c: CubicBez) -> Self {
+        const THRESHOLD: f64 = 16.0;
+        let dx = cubic_from_bez_x(c).deriv();
+        let dy = cubic_from_bez_y(c).deriv();
+
+        // We want to solve |dx/dy| > THRESHOLD. Since dy is non-negative, this is equivalent to
+        // dx - dy * THRESHOLD > 0 or
+        // -dx - dy * THRESHOLD > 0.
+        let increasing = dx - dy * THRESHOLD;
+        let decreasing = dy * (-THRESHOLD) - dx;
+
+        let mut increasing_buf = ApproxComparison::<3>::default();
+        let mut decreasing_buf = ApproxComparison::<3>::default();
+        push_quadratic_sign(
+            increasing,
+            Order::Ish,
+            Order::Right,
+            0.0,
+            1.0,
+            &mut increasing_buf.entries,
+        );
+
+        push_quadratic_sign(
+            decreasing,
+            Order::Ish,
+            Order::Left,
+            0.0,
+            1.0,
+            &mut decreasing_buf.entries,
+        );
+
+        use MaybeOrder::*;
+        let subdivision =
+            ApproxComparison::<6>::merge_from(&increasing_buf, &decreasing_buf, |inc, dec| match (
+                inc, dec,
+            ) {
+                (Right, _) => Right,
+                (_, Left) => Left,
+                _ => Ish,
+            });
+
+        // The subdivision can produce degenerate things (like, horizontal
+        // segments or zero-length segments). We filter them out, because the
+        // curve comparison expects all y-intervals to be non-empty. Our filtering
+        // mechanism works in the t-parameter space: if a subinterval would give
+        // a horizontal segment, just drop it and tack that t-interval onto the
+        // next one.
+        let mut last_y = c.p0.y;
+        let mut last_end = 0.0;
+        let orig_c = c;
+        let mut ret = ArrayVec::default();
+        for (_, end, order) in subdivision.iter(0.0) {
+            let start = last_end;
+            // If there's no actual subdivision, skip the subsegment operation.
+            // Although `subsegment` perserves p0 and p3 exactly, it can perturb p1
+            // and p2.
+            let mut c = if start == 0.0 && end == 1.0 {
+                orig_c
+            } else {
+                orig_c.subsegment(start..end)
+            };
+
+            // Enforce y-monotonicity, from the previous curve to this one, and
+            // also for the initial and final tangents of this subsegment.
+            c.p0.y = c.p0.y.clamp(last_y, orig_c.p3.y);
+            c.p1.y = c.p1.y.clamp(c.p0.y, orig_c.p3.y);
+            c.p3.y = c.p3.y.clamp(last_y, orig_c.p3.y);
+            c.p2.y = c.p2.y.clamp(last_y, c.p3.y);
+            last_y = c.p3.y;
+            let approx_horiz = match order {
+                Right => {
+                    // This is supposed to be increasing in x, so fix up the initial final tangents just in case.
+                    // They're very likely to already be in the right direction, but if the cubic is very wild
+                    // then a small error in y_subsegment could mess things up.
+                    c.p1.x = c.p1.x.max(c.p0.x);
+                    c.p2.x = c.p2.x.min(c.p3.x);
+                    Some(Direction::Increasing)
+                }
+                Ish | Unknown => None,
+                Left => {
+                    c.p1.x = c.p1.x.min(c.p0.x);
+                    c.p2.x = c.p2.x.max(c.p3.x);
+                    Some(Direction::Decreasing)
+                }
+            };
+            if c.p0.y != c.p3.y {
+                let mut recentered_c = c;
+                let y_mid = (c.p0.y + c.p3.y) / 2.0;
+                recentered_c.p0.y -= y_mid;
+                recentered_c.p1.y -= y_mid;
+                recentered_c.p2.y -= y_mid;
+                recentered_c.p3.y -= y_mid;
+                let p = CubicParams {
+                    c,
+                    dir: approx_horiz,
+                    approx: QuadraticApprox::from_cubic(recentered_c, approx_horiz),
+                };
+                ret.push(p);
+                last_end = end;
+            }
+        }
+        // In case the last interval got filtered out, make sure we end at the right place.
+        ret.last_mut().unwrap().c.p3 = orig_c.p3;
+
+        Self { pieces: ret }
     }
 }
 
@@ -1150,41 +1534,78 @@ fn intersect_cubics_rec(
 ///     /  \    left
 /// ```
 ///
-/// There are two "closeness" parameters, `tolerance` and `accuracy`. The
-/// `tolerance` parameter determines (more-or-less) what "close" means. If `c0`
-/// is more than `tolerance` to the left of `c1` then we return "left", if `c0`
-/// is more than `tolerance` to the right of `c1` then we return "right", and
-/// otherwise we return "close".
+/// There are two "closeness" parameters: `sure_tolerance` and `ish_tolerance`,
+/// of which `ish_tolerance` should be larger. The `sure_tolerance` parameter
+/// tells us when we are allowed to say that there's a definite order: if `c0`
+/// is more than `sure_tolerance` to the left of `c1`, we can say that it's to
+/// the left. The purpose of this parameter is to protect against numerical
+/// errors. In the future, maybe we can determine it automatically based on the
+/// magnitude of the inputs.
 ///
-/// But because our algorithm is iterative and approximate, we also take
-/// an `accuracy` parameter that determines how accurately we honor the
-/// `tolerance`. So more precisely, if `c0` is more than `tolerance + accuracy`
-/// on one side of `c1` then we definitely return that ordering, if `c0` and
-/// `c1` are within `tolerance - accuracy` of one another then we definitely
-/// return "close", and in the other cases we're allowed to return anything.
-///
-/// In practice, our calculations are also subject to floating point error,
-/// which we don't account for. You probably shouldn't ask for tolerance and
-/// accuracy that are too close to the limits of `f64` accuracy. We test with a
-/// relative (to the magnitude of the cubic parameters) error of `1e-8`, so that
-/// should be fine.
-///
-/// Finally, bear in mind that the returned vertical coordinates are
-/// subject to floating-point errors as well, and so we may not pinpoint the
-/// exact vertical coordinate where "left" transitions to "close". This is
-/// particularly important when the curves are almost horizontal, because then
-/// a small vertical error means a big horizontal error. You may want to apply
-/// [`CurveOrder::with_y_slop`] to the returned orders.
-pub fn intersect_cubics(c0: CubicBez, c1: CubicBez, tolerance: f64, accuracy: f64) -> CurveOrder {
-    debug_assert!(tolerance > 0.0 && accuracy > 0.0 && accuracy <= tolerance);
-    // dbg!(c0, c1);
+/// The `ish_tolerance` parameter tells us when we're allowed to say that
+/// the two curves are close: if they're definitely within `ish_tolerance`
+/// of one another, we can say that they're close.
+pub fn intersect_cubics(
+    c0: CubicBez,
+    c1: CubicBez,
+    sure_tolerance: f64,
+    ish_tolerance: f64,
+) -> CurveOrder {
+    intersect_cubics_with_precomputed_decomp(
+        c0,
+        &AlmostHorizontalDecomposition::from_monotone_cubic(c0),
+        c1,
+        &AlmostHorizontalDecomposition::from_monotone_cubic(c1),
+        sure_tolerance,
+        ish_tolerance,
+    )
+}
 
+/// A version of [intersect_cubics] that uses a precomputed almost-horizontal
+/// decomposition.
+///
+/// Pre-computing the almost-horizontal decomposition can be much faster, because
+/// then you can do it per-curve instead of per-comparison.
+pub fn intersect_cubics_with_precomputed_decomp(
+    c0: CubicBez,
+    c0_div: &AlmostHorizontalDecomposition,
+    c1: CubicBez,
+    c1_div: &AlmostHorizontalDecomposition,
+    sure_tolerance: f64,
+    ish_tolerance: f64,
+) -> CurveOrder {
     let y0 = c0.p0.y.max(c1.p0.y);
     let y1 = c0.p3.y.min(c1.p3.y);
 
     let mut ret = CurveOrder::new(y0);
     if y0 < y1 {
-        intersect_cubics_rec(c0, c1, y0, y1, tolerance, accuracy, &mut ret);
+        let c0_div = c0_div
+            .pieces
+            .iter()
+            .filter(|cp| cp.c.p3.y > y0)
+            .map(|cp| (cp.c.p3.y, cp));
+        let c1_div = c1_div
+            .pieces
+            .iter()
+            .filter(|cp| cp.c.p3.y > y0)
+            .map(|cp| (cp.c.p3.y, cp));
+        for (_, c0, c1) in MergedRangeIter::new(c0_div, c1_div) {
+            let y0 = c0.c.p0.y.max(c1.c.p0.y);
+            let y1 = c0.c.p3.y.min(c1.c.p3.y);
+            if y0 < y1 {
+                intersect_cubics_rec(
+                    c0,
+                    c1,
+                    true,
+                    y0,
+                    y1,
+                    sure_tolerance,
+                    ish_tolerance,
+                    &mut ret,
+                    MetricsStatus::default(),
+                );
+            }
+        }
     } else if y0 == y1 {
         // Neither of the curves should be purely horizontal, so it must be
         // that they just overlap at a single point.
@@ -1195,45 +1616,45 @@ pub fn intersect_cubics(c0: CubicBez, c1: CubicBez, tolerance: f64, accuracy: f6
         } else {
             (c0.p3.x, c1.p0.x)
         };
-        let order = if x0 < x1 - tolerance {
+        let order = if x0 < x1 - ish_tolerance {
             Order::Left
-        } else if x0 > x1 + tolerance {
+        } else if x0 > x1 + ish_tolerance {
             Order::Right
         } else {
             Order::Ish
         };
 
-        ret.push(y1, order);
+        ret.push(y1, order, MetricsStatus::default());
     }
     //fix_up_endpoints(&mut ret, c0, c1, eps);
     debug_assert_eq!(ret.cmps.last().unwrap().end, y1);
     ret
 }
 
+fn cubic_from_bez(a0: f64, a1: f64, a2: f64, a3: f64) -> Cubic {
+    let c3 = a3 - 3.0 * a2 + 3.0 * a1 - a0;
+    let c2 = 3.0 * (a2 - 2.0 * a1 + a0);
+    let c1 = 3.0 * (a1 - a0);
+    let c0 = a0;
+    Cubic::new([c0, c1, c2, c3])
+}
+
+fn cubic_from_bez_x(c: CubicBez) -> Cubic {
+    cubic_from_bez(c.p0.x, c.p1.x, c.p2.x, c.p3.x)
+}
+
+fn cubic_from_bez_y(c: CubicBez) -> Cubic {
+    cubic_from_bez(c.p0.y, c.p1.y, c.p2.y, c.p3.y)
+}
+
 #[cfg(any(test, feature = "arbitrary"))]
 #[doc(hidden)]
 pub mod arbtests {
+    use super::{cubic_from_bez_x, cubic_from_bez_y};
     use arbitrary::Unstructured;
-    use kurbo::{CubicBez, ParamCurve as _};
-    use polycool::Cubic;
+    use kurbo::ParamCurve as _;
 
     use super::solve_t_for_y;
-
-    fn cubic_from_bez(a0: f64, a1: f64, a2: f64, a3: f64) -> Cubic {
-        let c3 = a3 - 3.0 * a2 + 3.0 * a1 - a0;
-        let c2 = 3.0 * (a2 - 2.0 * a1 + a0);
-        let c1 = 3.0 * (a1 - a0);
-        let c0 = a0;
-        Cubic::new([c0, c1, c2, c3])
-    }
-
-    fn cubic_from_bez_x(c: CubicBez) -> Cubic {
-        cubic_from_bez(c.p0.x, c.p1.x, c.p2.x, c.p3.x)
-    }
-
-    fn cubic_from_bez_y(c: CubicBez) -> Cubic {
-        cubic_from_bez(c.p0.y, c.p1.y, c.p2.y, c.p3.y)
-    }
 
     pub fn solve_for_t(u: &mut Unstructured) -> Result<(), arbitrary::Error> {
         let c = crate::arbitrary::monotonic_bezier(u)?;
@@ -1312,15 +1733,25 @@ mod test {
 
     #[test]
     fn non_touching() {
-        let eps = 0.01;
-        let tol = 0.02;
+        let sure_tol = 0.01;
+        let ish_tol = 0.03;
         let a = Line::new((-1e6, 0.0), (0.0, 1.0));
-        let b = Line::new((2.5 * eps, 0.0), (2.5 * eps, 1.0));
+        let b = Line::new((ish_tol * 1.5, 0.0), (ish_tol * 1.5, 1.0));
         let a = PathSeg::Line(a).to_cubic();
         let b = PathSeg::Line(b).to_cubic();
 
-        let cmp = intersect_cubics(a, b, tol, eps);
+        let cmp = intersect_cubics(a, b, sure_tol, ish_tol);
         assert_eq!(cmp.order_at(1.0), Order::Left);
+    }
+
+    #[test]
+    fn almost_touching() {
+        let sure_tol = 0.25;
+        let ish_tol = 0.3;
+        let a = CubicBez::new((-1.0, 0.0), (0.5, 0.6), (0.5, 0.4), (-1.0, 1.0));
+        let b = CubicBez::new((0.3, 0.0), (0.3, 1.0 / 3.0), (0.3, 2.0 / 3.0), (0.3, 1.0));
+        let cmp = intersect_cubics(a, b, sure_tol, ish_tol);
+        assert_eq!(cmp.iter().count(), 3);
     }
 
     #[test]
@@ -1336,7 +1767,7 @@ mod test {
         let t = solve_t_for_y(c, y);
         dbg!(t, c.eval(t));
 
-        let ep = EstParab::from_cubic(c);
+        let ep = QuadraticApprox::from_cubic(c, None);
         dbg!(y);
         dbg!(ep);
         dbg!(ep.eval(y));
@@ -1363,7 +1794,7 @@ mod test {
             p3: (0.0, 0.9999999999999717).into(),
         };
 
-        dbg!(intersect_cubics(c0, c1, 1e-6, 1e-6));
+        dbg!(intersect_cubics(c0, c1, 0.5e-6, 1.5e-6));
     }
 
     #[test]
@@ -1376,9 +1807,82 @@ mod test {
             }]
             .into_iter()
             .collect(),
+            metrics: Default::default(),
         };
 
         assert_eq!(order.clone().with_y_slop(0.5).cmps, order.cmps);
+    }
+
+    #[test]
+    fn y_slop_single_short_seg() {
+        let order = CurveOrder {
+            start: 0.0,
+            cmps: [CurveOrderEntry {
+                end: 0.2,
+                order: Order::Right,
+            }]
+            .into_iter()
+            .collect(),
+            metrics: Default::default(),
+        };
+
+        assert_eq!(order.clone().with_y_slop(0.5).cmps, order.cmps);
+    }
+
+    #[test]
+    fn y_slop_short_start_order() {
+        let order = CurveOrder {
+            start: 0.0,
+            cmps: [
+                CurveOrderEntry {
+                    end: 0.1,
+                    order: Order::Right,
+                },
+                CurveOrderEntry {
+                    end: 1.0,
+                    order: Order::Ish,
+                },
+            ]
+            .into_iter()
+            .collect(),
+            metrics: Default::default(),
+        };
+
+        assert_eq!(
+            order.clone().with_y_slop(0.5).cmps.as_slice(),
+            &[CurveOrderEntry {
+                end: 1.0,
+                order: Order::Ish
+            }]
+        );
+    }
+
+    #[test]
+    fn y_slop_short_end_order() {
+        let order = CurveOrder {
+            start: 0.0,
+            cmps: [
+                CurveOrderEntry {
+                    end: 0.9,
+                    order: Order::Ish,
+                },
+                CurveOrderEntry {
+                    end: 1.0,
+                    order: Order::Left,
+                },
+            ]
+            .into_iter()
+            .collect(),
+            metrics: Default::default(),
+        };
+
+        assert_eq!(
+            order.clone().with_y_slop(0.5).cmps.as_slice(),
+            &[CurveOrderEntry {
+                end: 1.0,
+                order: Order::Ish
+            }]
+        );
     }
 
     #[test]
@@ -1391,6 +1895,7 @@ mod test {
             }]
             .into_iter()
             .collect(),
+            metrics: Default::default(),
         };
 
         assert_eq!(order.clone().with_y_slop(0.5).cmps, order.cmps);
@@ -1411,7 +1916,7 @@ mod test {
             p2: (1.0, 2.0).into(),
             p3: (1.0, 2.0).into(),
         };
-        let order = intersect_cubics(c0, c1, 0.25, 0.125);
+        let order = intersect_cubics(c0, c1, 0.125, 0.25);
         assert_eq!(order.start, 1.0);
         assert_eq!(
             &order.cmps[..],
@@ -1427,7 +1932,7 @@ mod test {
             p2: (0.0, 2.0).into(),
             p3: (0.0, 2.0).into(),
         };
-        let order = intersect_cubics(c0, c1, 0.25, 0.125);
+        let order = intersect_cubics(c0, c1, 0.125, 0.25);
         assert_eq!(order.start, 1.0);
         assert_eq!(
             &order.cmps[..],
@@ -1443,7 +1948,7 @@ mod test {
             p2: (0.0, 2.0).into(),
             p3: (0.0, 2.0).into(),
         };
-        let order = intersect_cubics(c0, c1, 0.25, 0.125);
+        let order = intersect_cubics(c0, c1, 0.125, 0.25);
         assert_eq!(order.start, 1.0);
         assert_eq!(
             &order.cmps[..],
@@ -1458,9 +1963,8 @@ mod test {
     // and near the end they're just a bit more than eps apart.
     #[test]
     fn painted_dreams_deep_recursion() {
-        let eps = 1e-6;
-        let tolerance = eps;
-        let accuracy = eps / 2.0;
+        let sure_tol = 0.5e-7;
+        let ish_tol = 1.5e-7;
         let c0 = CubicBez::new(
             (268.2700181987094, 465.9600610772311),
             (261.5036543284458, 474.04917281766745),
@@ -1474,6 +1978,62 @@ mod test {
             (248.77581162941254, 487.404817872295),
         );
 
-        dbg!(intersect_cubics(c0, c1, tolerance, accuracy));
+        dbg!(intersect_cubics(c0, c1, sure_tol, ish_tol));
+    }
+
+    #[test]
+    fn quadratic_comparison() {
+        let c0 = CubicBez::new((0.0, 0.0), (10.0, 10.0), (20.0, 20.0), (30.0, 30.0));
+        let c1 = CubicBez::new((30.0, 0.0), (20.0, 10.0), (10.0, 20.0), (0.0, 30.0));
+        let sure_tolerance = 1.0;
+        let ish_tolerance = 2.0;
+
+        let qa0 = QuadraticApprox::from_cubic(c0, None);
+        let qa1 = QuadraticApprox::from_cubic(c1, None);
+        assert_eq!(
+            3,
+            qa0.compare(&qa1, sure_tolerance, ish_tolerance, 0.0, 30.0)
+                .entries
+                .len()
+        );
+
+        let c0 = CubicBez::new((0.0, 0.0), (100.0, 10.0), (200.0, 20.0), (300.0, 30.0));
+        let c1 = CubicBez::new((3.0, 0.0), (103.0, 10.0), (203.0, 20.0), (303.0, 30.0));
+
+        let qa0 = QuadraticApprox::from_cubic(c0, Some(Direction::Increasing));
+        let qa1 = QuadraticApprox::from_cubic(c1, Some(Direction::Increasing));
+        assert_eq!(
+            1,
+            qa0.compare(&qa1, sure_tolerance, ish_tolerance, 0.0, 30.0)
+                .entries
+                .len()
+        );
+
+        let c1 = CubicBez::new((150.0, 0.0), (150.0, 10.0), (150.0, 20.0), (150.0, 30.0));
+
+        let qa0 = QuadraticApprox::from_cubic(c0, Some(Direction::Increasing));
+        let qa1 = QuadraticApprox::from_cubic(c1, Some(Direction::Increasing));
+        assert_eq!(
+            3,
+            qa0.compare(&qa1, sure_tolerance, ish_tolerance, 0.0, 30.0)
+                .entries
+                .len()
+        );
+    }
+
+    // TODO: improve this test
+    #[test]
+    fn break_horizontal() {
+        let c0 = CubicBez::new((0.0, 0.0), (10.0, 10.0), (20.0, 20.0), (30.0, 30.0));
+        dbg!(AlmostHorizontalDecomposition::from_monotone_cubic(c0));
+
+        let c0 = CubicBez::new((0.0, 0.0), (10.0, 10.0), (20.0, 20.0), (500.0, 30.0));
+        dbg!(AlmostHorizontalDecomposition::from_monotone_cubic(c0));
+
+        let c0 = CubicBez::new((0.0, 0.0), (2000.0, 10.0), (-1000.0, 20.0), (1000.0, 30.0));
+        dbg!(AlmostHorizontalDecomposition::from_monotone_cubic(c0));
+
+        let c0 = CubicBez::new((0.0, 0.0), (2000.0, 0.0), (-1000.0, 30.0), (1000.0, 30.0));
+        dbg!(AlmostHorizontalDecomposition::from_monotone_cubic(c0));
     }
 }

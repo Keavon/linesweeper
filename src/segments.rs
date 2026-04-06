@@ -3,7 +3,8 @@ use std::iter::Peekable;
 use kurbo::BezPath;
 
 use crate::{
-    geom::{monotonic_pieces, Point, Segment},
+    curve::AlmostHorizontalDecomposition,
+    geom::{Point, Segment, monotonic_pieces},
     num::CheapOrderedFloat,
 };
 
@@ -35,6 +36,7 @@ impl_typed_vec!(SegVec, SegIdx, "s");
 #[derive(Clone, Default)]
 pub struct Segments {
     segs: SegVec<Segment>,
+    horizontal_decomps: SegVec<AlmostHorizontalDecomposition>,
     contour_prev: SegVec<Option<SegIdx>>,
     contour_next: SegVec<Option<SegIdx>>,
     /// For each segment, stores true if the sweep-line order (small y to big y)
@@ -179,7 +181,7 @@ impl Segments {
     }
 
     /// Iterate over all indices that can be used to index into this arena.
-    pub fn indices(&self) -> impl Iterator<Item = SegIdx> {
+    pub fn indices(&self) -> impl Iterator<Item = SegIdx> + use<> {
         (0..self.segs.len()).map(SegIdx)
     }
 
@@ -252,7 +254,7 @@ impl Segments {
 
         for (p, q) in pairs(&ps) {
             let (a, b, orient) = if p < q { (p, q, true) } else { (q, p, false) };
-            self.segs.push(Segment::straight(*a, *b));
+            self.push_seg(Segment::straight(*a, *b));
             self.orientation.push(orient);
             self.split_from_predecessor.push((0.0, 1.0));
             self.input_segs
@@ -334,7 +336,7 @@ impl Segments {
                             (p1, p0, false)
                         };
                         if p0 != p1 {
-                            self.segs.push(Segment::straight(p0, p1));
+                            self.push_seg(Segment::straight(p0, p1));
                             self.orientation.push(orient);
                             self.split_from_predecessor.push((0.0, 1.0));
                             self.input_segs.push(seg);
@@ -353,7 +355,7 @@ impl Segments {
                             } else {
                                 (c.p3, c.p2, c.p1, c.p0, false)
                             };
-                            self.segs.push(Segment::monotonic_cubic(
+                            self.push_seg(Segment::monotonic_cubic(
                                 p0.into(),
                                 p1.into(),
                                 p2.into(),
@@ -408,7 +410,7 @@ impl Segments {
 
         for (p, q) in cyclic_pairs(&ps) {
             let (a, b, orient) = if p < q { (p, q, true) } else { (q, p, false) };
-            self.segs.push(Segment::straight(*a, *b));
+            self.push_seg(Segment::straight(*a, *b));
             self.orientation.push(orient);
             self.split_from_predecessor.push((0.0, 1.0));
             self.input_segs
@@ -424,6 +426,16 @@ impl Segments {
             // non-empty because we checked its length
             *self.contour_next.inner.last_mut().unwrap() = Some(SegIdx(old_len));
         }
+    }
+
+    fn push_seg(&mut self, seg: Segment) {
+        let decomp = if seg.is_horizontal() {
+            AlmostHorizontalDecomposition::default()
+        } else {
+            AlmostHorizontalDecomposition::from_monotone_cubic(seg.to_kurbo_cubic())
+        };
+        self.horizontal_decomps.push(decomp);
+        self.segs.push(seg);
     }
 
     /// Construct a segment arena from a single closed polyline.
@@ -483,6 +495,11 @@ impl Segments {
                 assert_eq!(self.contour_prev(next_idx), Some(idx));
             }
         }
+    }
+
+    pub(crate) fn horiz_decomp(&self, idx: SegIdx) -> &AlmostHorizontalDecomposition {
+        debug_assert!(!self.segs[idx].is_horizontal());
+        &self.horizontal_decomps[idx]
     }
 }
 

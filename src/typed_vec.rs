@@ -11,7 +11,7 @@
 /// wrappers. It assumes that the index new-type is just a wrapper
 /// around `usize`.
 macro_rules! impl_typed_vec {
-    ($vec_name:ident, $idx_name:ident, $dbg_prefix:expr) => {
+    ($vec_name:ident, $idx_name:ident, $dbg_prefix:expr_2021) => {
         impl std::fmt::Debug for $idx_name {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 write!(f, "{}_{}", $dbg_prefix, self.0)
@@ -33,7 +33,7 @@ macro_rules! impl_typed_vec {
             }
 
             /// Returns an iterator over all indices into this vector.
-            pub fn indices(&self) -> impl Iterator<Item = $idx_name> {
+            pub fn indices(&self) -> impl Iterator<Item = $idx_name> + use<T> {
                 (0..self.inner.len()).map($idx_name)
             }
 

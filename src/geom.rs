@@ -2,8 +2,9 @@
 
 use arrayvec::ArrayVec;
 use kurbo::{CubicBez, ParamCurve, ParamCurveExtrema};
+use polycool::Quadratic;
 
-use crate::curve::{monic_quadratic_roots, solve_t_for_y, solve_x_for_y};
+use crate::curve::{quadratic_signs, solve_t_for_y, solve_x_for_y};
 use crate::num::CheapOrderedFloat;
 
 /// A two-dimensional point.
@@ -165,6 +166,7 @@ fn force_monotonic(mut cub: CubicBez) -> Option<CubicBez> {
 }
 
 /// A y-monotonic piece of a cubic Bezier.
+#[derive(Debug)]
 pub(crate) struct MonotonicPiece {
     pub start_t: f64,
     pub end_t: f64,
@@ -181,39 +183,29 @@ pub(crate) fn monotonic_pieces(cub: CubicBez) -> ArrayVec<MonotonicPiece, 3> {
     let c = q0;
     let b = (q1 - q0) * 2.0;
     let a = q0 - q1 * 2.0 + q2;
+    let q = Quadratic::new([c, b, a]);
+    let (_, r0, r1) = quadratic_signs(q);
 
-    // Convert to the monic representation t^2 + b t + c.
-    let scaled_c = c * a.recip();
-    let scaled_b = b * a.recip();
-
-    let mut roots: ArrayVec<f64, 3> = ArrayVec::new();
-    if scaled_c.is_infinite() || scaled_b.is_infinite() {
-        // A was small; treat it as a linear equation.
-        // We could use scaled_c here, but the originals should be more accurate.
-        roots.push(-c / b)
-    } else {
-        let (r0, r1) = monic_quadratic_roots(scaled_b, scaled_c);
+    let mut roots: ArrayVec<f64, 2> = ArrayVec::new();
+    if r0 > 0.0 && r0 < 1.0 {
         roots.push(r0);
-        if r1 != r0 {
-            roots.push(r1);
-        }
+    }
+    if r1 > r0 && r1 > 0.0 && r1 < 1.0 {
+        roots.push(r1);
     }
 
     let mut last_r = 0.0;
-    //dbg!(&roots);
     // TODO: better handling for roots that are very close to 0.0 or 1.0
     for r in roots {
-        if r > 0.0 && r < 1.0 {
-            let piece_before = cub.subsegment(last_r..r);
-            if let Some(c) = force_monotonic(piece_before) {
-                ret.push(MonotonicPiece {
-                    piece: c,
-                    start_t: last_r,
-                    end_t: r,
-                });
-            }
-            last_r = r;
+        let piece_before = cub.subsegment(last_r..r);
+        if let Some(c) = force_monotonic(piece_before) {
+            ret.push(MonotonicPiece {
+                piece: c,
+                start_t: last_r,
+                end_t: r,
+            });
         }
+        last_r = r;
     }
 
     let piece_before = cub.subsegment(last_r..1.0);

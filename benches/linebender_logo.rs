@@ -2,7 +2,7 @@ use gungraun::{library_benchmark, library_benchmark_group, main};
 use std::hint::black_box;
 
 use kurbo::BezPath;
-use linesweeper::{binary_op, topology::Topology, BinaryOp, FillRule, Segments};
+use linesweeper::{BinaryOp, FillRule, Segments, binary_op, topology::Topology};
 use linesweeper_util::svg_to_bezpaths;
 
 fn linebender_path() -> BezPath {
@@ -42,6 +42,7 @@ fn just_the_sweep(segs: Segments) {
     linesweeper::sweep::sweep(&segs, 0.01, |_, ev| {
         events.push(ev);
     });
+    black_box(events);
 }
 
 #[library_benchmark]

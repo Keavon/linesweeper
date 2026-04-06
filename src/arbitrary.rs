@@ -2,8 +2,9 @@
 
 use arbitrary::Unstructured;
 use kurbo::{CubicBez, Point};
+use polycool::Quadratic;
 
-use crate::{curve::Quadratic, geom};
+use crate::geom;
 
 /// Generate an arbitrary float in some range.
 pub fn float_in_range(
@@ -11,6 +12,9 @@ pub fn float_in_range(
     end: f64,
     u: &mut Unstructured<'_>,
 ) -> Result<f64, arbitrary::Error> {
+    if start >= end {
+        return Err(arbitrary::Error::EmptyChoose);
+    }
     let num: u32 = u.arbitrary()?;
     let t = num as f64 / u32::MAX as f64;
     Ok((start + t * (end - start)).clamp(start, end))
@@ -104,7 +108,9 @@ pub fn another_monotonic_bezier(
     let ret = CubicBez::new(p0, p1, p2, p3);
     Ok(geom::monotonic_pieces(ret)
         .into_iter()
-        .next()
+        // The first piece is not necessarily y-increasing. Find
+        // one that is.
+        .find(|x| x.piece.p3.y > x.piece.p0.y)
         .map(|c| c.piece)
         .unwrap_or(ret))
 }
@@ -117,7 +123,7 @@ pub fn quadratic(size: f64, u: &mut Unstructured<'_>) -> Result<Quadratic, arbit
         let c1 = another_float_in_range(c2, -size, size, u)?;
         let c0 = another_float_in_range(c1, -size, size, u)?;
 
-        Ok(Quadratic { c2, c1, c0 })
+        Ok(Quadratic::new([c0, c1, c2]))
     } else {
         // Generate the roots, with a bias towards an almost-repeated root.
         let size = size.sqrt();
@@ -126,10 +132,6 @@ pub fn quadratic(size: f64, u: &mut Unstructured<'_>) -> Result<Quadratic, arbit
         let r2 = another_float_in_range(r1, -size, size, u)?;
         let scale = float_in_range(-size, size, u)?;
 
-        Ok(Quadratic {
-            c2: scale,
-            c1: -scale * (r1 + r2),
-            c0: scale * r1 * r2,
-        })
+        Ok(Quadratic::new([scale * r1 * r2, -scale * (r1 + r2), scale]))
     }
 }

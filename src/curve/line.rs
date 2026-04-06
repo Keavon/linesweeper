@@ -2,7 +2,7 @@
 
 use kurbo::Line;
 
-use crate::curve::{CurveOrder, Order};
+use crate::curve::{CurveOrder, MetricsStatus, Order};
 
 fn line_at_ys(line: Line, y0: f64, y1: f64) -> (f64, f64) {
     let dy_recip = (line.p1.y - line.p0.y).recip();
@@ -22,6 +22,7 @@ pub fn intersect_lines(l0: Line, l1: Line, tolerance: f64) -> CurveOrder {
     let y0 = l0.p0.y.max(l1.p0.y);
     let y1 = l0.p1.y.min(l1.p1.y);
     let mut ret = CurveOrder::new(y0);
+    let status = MetricsStatus::default();
 
     debug_assert!(y0 <= y1);
 
@@ -31,7 +32,7 @@ pub fn intersect_lines(l0: Line, l1: Line, tolerance: f64) -> CurveOrder {
     let dx1 = l1x1 - l0x1;
 
     if dx0.abs() <= tolerance && dx1.abs() <= tolerance {
-        ret.push(y1, Order::Ish);
+        ret.push(y1, Order::Ish, status);
         return ret;
     } else if (dx0 - dx1).abs() <= tolerance / 2.0 {
         // The lines are almost parallel: we'll mark them as always having the
@@ -43,7 +44,7 @@ pub fn intersect_lines(l0: Line, l1: Line, tolerance: f64) -> CurveOrder {
         } else {
             Order::Ish
         };
-        ret.push(y1, order);
+        ret.push(y1, order, status);
         return ret;
     }
 
@@ -62,33 +63,33 @@ pub fn intersect_lines(l0: Line, l1: Line, tolerance: f64) -> CurveOrder {
     if dx0 < dx1 {
         debug_assert!(z0 <= z1);
         if z0 > y0 {
-            ret.push(z0.min(y1), Order::Right);
+            ret.push(z0.min(y1), Order::Right, status);
             if z0 >= y1 {
                 return ret;
             }
         }
         if z1 > y0 && z1 > z0 {
-            ret.push(z1.min(y1), Order::Ish);
+            ret.push(z1.min(y1), Order::Ish, status);
             if z1 >= y1 {
                 return ret;
             }
         }
-        ret.push(y1, Order::Left);
+        ret.push(y1, Order::Left, status);
     } else {
         debug_assert!(z0 >= z1);
         if z1 > y0 {
-            ret.push(z1.min(y1), Order::Left);
+            ret.push(z1.min(y1), Order::Left, status);
             if z1 >= y1 {
                 return ret;
             }
         }
         if z0 > y0 && z0 > z1 {
-            ret.push(z0.min(y1), Order::Ish);
+            ret.push(z0.min(y1), Order::Ish, status);
             if z0 >= y1 {
                 return ret;
             }
         }
-        ret.push(y1, Order::Right);
+        ret.push(y1, Order::Right, status);
     }
 
     ret

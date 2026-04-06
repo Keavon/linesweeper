@@ -63,8 +63,8 @@ expression: "(top, contours)"
         x: 1.0,
       ),
       Point(
-        y: 0.2886751345948128,
-        x: 0.7698003589195009,
+        y: 0.28867513459481287,
+        x: 0.7698003589195007,
       ),
       Point(
         y: 4.0,
@@ -251,7 +251,7 @@ expression: "(top, contours)"
     ],
   ),
   scan_after: [
-    (0.2886751345948128, Some(OutputSegIdx(2)), Some(OutputSegIdx(4))),
+    (0.28867513459481287, Some(OutputSegIdx(2)), Some(OutputSegIdx(4))),
   ],
   orig_seg: OutputSegVec(
     inner: [

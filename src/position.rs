@@ -12,15 +12,15 @@ use std::collections::BinaryHeap;
 use kurbo::{BezPath, CubicBez, ParamCurve};
 
 use crate::{
+    SegIdx, Segment, Segments,
     curve::{
-        solve_t_for_y,
+        Order, QuadraticApprox, solve_t_for_y,
         transverse::{transversal_after, transversal_before},
-        y_subsegment, EstParab, Order,
+        y_subsegment,
     },
     num::CheapOrderedFloat,
     order::ComparisonCache,
     topology::{HalfOutputSegVec, OutputSegIdx, OutputSegVec, ScanLineOrder},
-    SegIdx, Segment, Segments,
 };
 
 // TODO: maybe a Context type to keep the parameters in check?
@@ -98,14 +98,13 @@ fn ordered_curves_all_close(
         let mut x_mid_max_so_far = f64::NEG_INFINITY;
         let mut x1_max_so_far = f64::NEG_INFINITY;
         for (quad, out_idx) in approxes.iter().zip(output_order) {
+            let &[c0, c1, c2] = quad.q.coeffs();
             // These would be the control points, but since `approximate` recenters the y interval,
             // they're different...
-            // let x_mid = quad.c0 + y_mid * quad.c1 + y0 * next_y0 * quad.c2;
-            // let x1 = quad.c0 + quad.c1 * next_y0 + quad.c2 * next_y0 * next_y0;
-            let x_mid = quad.c0 + (y0 - y_mid) * (next_y0 - y_mid) * quad.c2;
-            let x1 = quad.c0
-                + quad.c1 * (next_y0 - y_mid)
-                + quad.c2 * (next_y0 - y_mid) * (next_y0 - y_mid);
+            // let x_mid = c0 + y_mid * c1 + y0 * next_y0 * c2;
+            // let x1 = c0 + c1 * next_y0 + c2 * next_y0 * next_y0;
+            let x_mid = c0 + (y0 - y_mid) * (next_y0 - y_mid) * c2;
+            let x1 = c0 + c1 * (next_y0 - y_mid) + c2 * (next_y0 - y_mid) * (next_y0 - y_mid);
 
             x_mid_max_so_far = x_mid_max_so_far.max(x_mid);
             x1_max_so_far = x1_max_so_far.max(x1);
@@ -151,7 +150,7 @@ fn approximate(
     order: &[SegIdx],
     segs: &Segments,
     accuracy: f64,
-    out: &mut Vec<EstParab>,
+    out: &mut Vec<QuadraticApprox>,
 ) -> f64 {
     let orig_len = out.len();
 
@@ -164,7 +163,7 @@ fn approximate(
             cubic.p1.y -= y_mid;
             cubic.p2.y -= y_mid;
             cubic.p3.y -= y_mid;
-            let approx = EstParab::from_cubic(cubic);
+            let approx = QuadraticApprox::from_cubic(cubic, None);
 
             let factor = horizontal_error_weight(cubic);
 

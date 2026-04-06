@@ -1,9 +1,9 @@
 use kurbo::{Affine, BezPath, ParamCurve as _, Point, Rect, Vec2};
 use libtest_mimic::{Arguments, Failed, Trial};
 use linesweeper::{
+    Segment, Segments,
     sweep::{SweepLineBuffers, SweepLineRange, SweepLineRangeBuffers, Sweeper},
     topology::Topology,
-    Segment, Segments,
 };
 use std::{
     collections::HashMap,

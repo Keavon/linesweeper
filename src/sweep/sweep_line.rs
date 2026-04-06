@@ -885,7 +885,11 @@ impl<'segs> Sweeper<'segs> {
                         assert!(
                             has_witness || has_blocking_segment,
                             "segments {:?} and {:?} cross at {:?}, but there is no witness. y={}, intersections={:?}",
-                            self.line.segs[i].seg, self.line.segs[j].seg, y_int, self.y, self.events.intersection
+                            self.line.segs[i].seg,
+                            self.line.segs[j].seg,
+                            y_int,
+                            self.y,
+                            self.events.intersection
                         );
                     }
                 }
@@ -1670,8 +1674,8 @@ mod tests {
     use crate::{
         geom::Point,
         perturbation::{
-            f64_perturbation, perturbation, realize_perturbation, F64Perturbation, Perturbation,
-            PointPerturbation,
+            F64Perturbation, Perturbation, PointPerturbation, f64_perturbation, perturbation,
+            realize_perturbation,
         },
         segments::Segments,
     };
@@ -1945,12 +1949,12 @@ mod tests {
     fn conservative_line_order() {
         // Here's an example where c0 gets "ish" with c1 in the middle, c0 gets "ish" with c2
         // in the middle, but c1 is always definitely left of c2.
-        let c0 = CubicBez::new((-1.0, 0.0), (0.5, 0.6), (0.5, 0.4), (-1.0, 1.0));
+        let c0 = CubicBez::new((-1.0, 0.0), (0.6, 0.6), (0.6, 0.4), (-1.0, 1.0));
         let c1 = CubicBez::new((0.0, 0.0), (0.0, 1.0 / 3.0), (0.0, 2.0 / 3.0), (0.0, 1.0));
         let c2 = CubicBez::new((0.3, 0.0), (0.3, 1.0 / 3.0), (0.3, 2.0 / 3.0), (0.3, 1.0));
-        dbg!(curve::intersect_cubics(c0, c1, 0.25, 0.125));
-        dbg!(curve::intersect_cubics(c0, c2, 0.25, 0.125));
-        dbg!(curve::intersect_cubics(c1, c2, 0.25, 0.125));
+        dbg!(curve::intersect_cubics(c0, c1, 0.125, 0.25));
+        dbg!(curve::intersect_cubics(c0, c2, 0.125, 0.25));
+        dbg!(curve::intersect_cubics(c1, c2, 0.125, 0.25));
 
         let to_path = |c: CubicBez| {
             let mut p = BezPath::new();

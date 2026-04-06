@@ -8,7 +8,8 @@ use std::collections::VecDeque;
 use kurbo::{BezPath, ParamCurve, Rect, Shape};
 
 use crate::{
-    curve::{solve_t_for_y, y_subsegment, Order},
+    FillRule,
+    curve::{Order, solve_t_for_y, y_subsegment},
     geom::Point,
     order::ComparisonCache,
     position::PositionedOutputSeg,
@@ -16,7 +17,6 @@ use crate::{
     sweep::{
         SegmentsConnectedAtX, SweepLineBuffers, SweepLineRange, SweepLineRangeBuffers, Sweeper,
     },
-    FillRule,
 };
 
 /// An abstraction over winding numbers.
@@ -134,11 +134,7 @@ impl WindingNumber for i32 {
     type Tag = ();
 
     fn single((): Self::Tag, positive: bool) -> Self {
-        if positive {
-            1
-        } else {
-            -1
-        }
+        if positive { 1 } else { -1 }
     }
 
     fn of_tag(&self, _tag: ()) -> Self {
@@ -1718,11 +1714,35 @@ impl<W: WindingNumber> Topology<W> {
             bbox = bbox.union_pt(p1);
         }
 
-        bbox = bbox.inset(2.0);
+        bbox = bbox.inset(10.0);
         let bbox_size = bbox.width().max(bbox.height());
         let stroke_width = 1.0 * bbox_size / 1024.0;
         let point_radius = 1.5 * bbox_size / 1024.0;
         let font_size = 8.0 * bbox_size / 1024.0;
+
+        for seg_idx in self.segments.indices() {
+            let mut data = svg::node::element::path::Data::new();
+            let seg = self.segments[seg_idx].to_kurbo_cubic();
+            let p0 = (seg.p0.x, seg.p0.y);
+            data = data.move_to(p0);
+            data = data.cubic_curve_to((
+                (seg.p1.x, seg.p1.y),
+                (seg.p2.x, seg.p2.y),
+                (seg.p3.x, seg.p3.y),
+            ));
+            let color = tag_color(self.tag[seg_idx]);
+            let path = svg::node::element::Path::new()
+                .set("id", format!("{seg:?}"))
+                .set("class", format!("{:?}", seg_idx))
+                .set("stroke", color)
+                .set("stroke-width", stroke_width)
+                .set("stroke-linecap", "round")
+                .set("stroke-linejoin", "round")
+                .set("opacity", 0.2)
+                .set("fill", "none")
+                .set("d", data);
+            document = document.add(path);
+        }
 
         for seg in self.segment_indices() {
             let mut data = svg::node::element::path::Data::new();
@@ -1761,6 +1781,13 @@ impl<W: WindingNumber> Topology<W> {
                 .set("stroke", "none")
                 .set("fill", "black");
             document = document.add(c);
+
+            let text = svg::node::element::Text::new(format!("{p_idx:?}",))
+                .set("font-size", font_size)
+                .set("text-anchor", "left")
+                .set("x", p.x)
+                .set("y", p.y);
+            document = document.add(text);
         }
 
         document = document.set(
@@ -2196,12 +2223,12 @@ mod tests {
     use proptest::prelude::*;
 
     use crate::{
+        FillRule, SegIdx,
         geom::Point,
         order::ComparisonCache,
         perturbation::{
-            f64_perturbation, perturbation, realize_perturbation, F64Perturbation, Perturbation,
+            F64Perturbation, Perturbation, f64_perturbation, perturbation, realize_perturbation,
         },
-        FillRule, SegIdx,
     };
 
     use super::{OneOfTwo, Topology};
