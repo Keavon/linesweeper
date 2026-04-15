@@ -49,6 +49,7 @@ linesweeper_util = { path = "util" }
 path-bool = { git = "https://github.com/GraphiteEditor/Graphite" }
 proptest = "1.4.0"
 serde = { version = "1.0.216", features = ["derive"] }
+serde_json = "1.0"
 skrifa.workspace = true
 svg.workspace = true
 tiny-skia = "0.11.4"
@@ -91,4 +92,8 @@ harness = false
 
 [[test]]
 name = "fonts"
+harness = false
+
+[[test]]
+name = "paperjs"
 harness = false

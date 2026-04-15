@@ -70,8 +70,8 @@
           slowAsserts = linesweeperArgs { cargoExtraArgs = "--features slow-asserts"; };
         };
 
-        devShells.default = mkShell rec {
-          buildInputs = [
+        devShells.default = mkShell {
+          packages = [
             cargo-insta
             cargo-flamegraph
             cargo-fuzz
@@ -93,8 +93,6 @@
             # TODO: maybe make fuzzing a separate thing
             rust-bin.nightly.latest.default
           ];
-
-          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath buildInputs;
         };
       }
     );
