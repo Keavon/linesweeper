@@ -78,10 +78,10 @@ fn ordered_curves_all_close(
         if bez_end_y(&out.path) < y0 {
             out.copied_idx = Some(out.path.elements().len() - 1);
             let endpoint = endpoints[out_idx.second_half()];
+            let c = next_subsegment(&segs[seg_idx], &out.path, y0, endpoint);
             if segs[seg_idx].is_line() {
-                out.path.line_to(endpoint)
+                out.path.line_to(c.p3)
             } else {
-                let c = next_subsegment(&segs[seg_idx], &out.path, y0, endpoint);
                 out.path.curve_to(c.p1, c.p2, c.p3);
             }
         }
@@ -230,7 +230,7 @@ fn next_subsegment(seg: &Segment, out: &BezPath, y1: f64, endpoint: kurbo::Point
 ///
 /// We perturb output segments in order to strictly enforce ordering.
 /// A single segment might be expanded into a longer path.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct PositionedOutputSeg {
     /// The path, which is guaranteed to start and end at the same points as the
     /// output segment did.
