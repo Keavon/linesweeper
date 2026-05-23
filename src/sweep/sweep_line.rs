@@ -469,10 +469,11 @@ impl<'segs> Sweeper<'segs> {
             }
 
             let cmp = self.compare_segments_conservatively(seg_idx, other_idx);
-            if let Some((_y0, y1, order)) = cmp.iter().find(|(_, y1, _)| *y1 > y) {
-                if order == Order::Left && y1 >= height_bound {
-                    break;
-                }
+            if let Some((_y0, y1, order)) = cmp.iter().find(|(_, y1, _)| *y1 > y)
+                && order == Order::Left
+                && y1 >= height_bound
+            {
+                break;
             }
         }
     }
@@ -521,10 +522,11 @@ impl<'segs> Sweeper<'segs> {
             }
 
             let cmp = self.compare_segments_conservatively(other_idx, seg_idx);
-            if let Some((_y0, y1, order)) = cmp.iter().find(|(_, y1, _)| *y1 > y) {
-                if order == Order::Left && y1 >= height_bound {
-                    break;
-                }
+            if let Some((_y0, y1, order)) = cmp.iter().find(|(_, y1, _)| *y1 > y)
+                && order == Order::Left
+                && y1 >= height_bound
+            {
+                break;
             }
         }
     }

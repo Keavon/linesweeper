@@ -521,11 +521,11 @@ impl<T, const B: usize> TreeVec<T, B> {
     pub fn remove(&mut self, index: usize) -> T {
         let ret = self.root.remove(index).into_inner();
 
-        if let Node::Internal { children, .. } = &mut *self.root {
-            if children.len() == 1 {
-                // unwrap: an internal node always has children
-                self.root = children.pop().unwrap()
-            }
+        if let Node::Internal { children, .. } = &mut *self.root
+            && children.len() == 1
+        {
+            // unwrap: an internal node always has children
+            self.root = children.pop().unwrap()
         }
         ret
     }

@@ -803,12 +803,11 @@ impl<W: WindingNumber> Topology<W> {
             );
         }
 
-        if let Some(seg) = last_connected_down_seg {
-            if let Some(east_nbr) = pos.line().line_entry(pos.seg_range().segs.end) {
-                if !east_nbr.is_in_changed_interval() {
-                    self.scan_east[seg] = self.open_segs[east_nbr.seg].front().copied()
-                }
-            }
+        if let Some(seg) = last_connected_down_seg
+            && let Some(east_nbr) = pos.line().line_entry(pos.seg_range().segs.end)
+            && !east_nbr.is_in_changed_interval()
+        {
+            self.scan_east[seg] = self.open_segs[east_nbr.seg].front().copied()
         }
 
         // If something was connected up but nothing was connected down, let's remember that
