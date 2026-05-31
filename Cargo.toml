@@ -11,7 +11,7 @@ repository = "https://github.com/jneem/linesweeper"
 members = ["fuzz", "util"]
 
 [workspace.dependencies]
-kurbo = { version = "0.13.0", features = ["serde"] }
+kurbo = "0.13.0"
 skrifa = "0.31.0"
 svg = { version = "0.18", default-features = false }
 usvg = { version = "0.46.0", default-features = false }
@@ -25,11 +25,11 @@ generators = []
 [dependencies]
 arbitrary = { version = "1.4.1", features = ["derive"], optional = true }
 arrayvec = { version = "0.7.6", features = ["serde"] }
-kurbo.workspace = true
+kurbo = { workspace = true, features = ["serde"] }
 polycool = "0.4.0"
 rustc-hash = "2.1.1"
 smallvec = "1.15.1"
-svg = { version = "0.18", default-features = false, optional = true }
+svg = { workspace = true, optional = true }
 
 [dev-dependencies]
 anyhow = "1.0.80"
@@ -50,7 +50,7 @@ path-bool = { git = "https://github.com/GraphiteEditor/Graphite" }
 proptest = "1.4.0"
 serde = { version = "1.0.216", features = ["derive"] }
 skrifa.workspace = true
-svg = { version = "0.18", default-features = false }
+svg.workspace = true
 tiny-skia = "0.11.4"
 usvg.workspace = true
 
