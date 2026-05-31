@@ -23,27 +23,27 @@ expression: "(top, contours)"
   winding: OutputSegVec(
     inner: [
       HalfSegmentWindingNumbers(
-        counter_clockwise: -1,
+        counter_clockwise: 1,
         clockwise: 0,
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: 0,
-        clockwise: -1,
+        clockwise: 1,
       ),
       HalfSegmentWindingNumbers(
-        counter_clockwise: -1,
+        counter_clockwise: 1,
         clockwise: 0,
       ),
       HalfSegmentWindingNumbers(
-        counter_clockwise: -1,
+        counter_clockwise: 1,
         clockwise: 0,
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: 0,
-        clockwise: -1,
+        clockwise: 1,
       ),
       HalfSegmentWindingNumbers(
-        counter_clockwise: -1,
+        counter_clockwise: 1,
         clockwise: 0,
       ),
     ],
@@ -281,25 +281,25 @@ expression: "(top, contours)"
           x: -1.0,
           y: 0.0,
         )),
-        LineTo(Point(
-          x: -2.0,
-          y: 4.0,
+        CurveTo(Point(
+          x: -1.0,
+          y: -1.0,
+        ), Point(
+          x: 1.0,
+          y: 1.0,
+        ), Point(
+          x: 1.0,
+          y: 0.0,
         )),
         LineTo(Point(
           x: 2.0,
           y: 4.0,
         )),
         LineTo(Point(
-          x: 1.0,
-          y: 0.0,
+          x: -2.0,
+          y: 4.0,
         )),
-        CurveTo(Point(
-          x: 1.0,
-          y: 1.0,
-        ), Point(
-          x: -1.0,
-          y: -1.0,
-        ), Point(
+        LineTo(Point(
           x: -1.0,
           y: 0.0,
         )),

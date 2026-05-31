@@ -32,7 +32,7 @@ expression: "(top, contours)"
     inner: [
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
@@ -46,7 +46,7 @@ expression: "(top, contours)"
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
       ),
@@ -56,73 +56,73 @@ expression: "(top, contours)"
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
-          shape_b: 1,
+          shape_a: 1,
+          shape_b: -1,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
-          shape_b: 1,
+          shape_a: 1,
+          shape_b: -1,
         ),
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
-          shape_b: 1,
+          shape_a: 1,
+          shape_b: -1,
         ),
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
-          shape_b: 2,
+          shape_a: 1,
+          shape_b: -2,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
-          shape_b: 1,
+          shape_a: 1,
+          shape_b: -1,
         ),
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
-          shape_b: 1,
+          shape_a: 1,
+          shape_b: -1,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
-          shape_b: 2,
+          shape_a: 1,
+          shape_b: -2,
         ),
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
-          shape_b: 1,
+          shape_a: 1,
+          shape_b: -1,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
-          shape_b: 2,
+          shape_a: 1,
+          shape_b: -2,
         ),
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
@@ -132,7 +132,7 @@ expression: "(top, contours)"
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
@@ -518,10 +518,18 @@ expression: "(top, contours)"
       path: BezPath([
         MoveTo(Point(
           x: -2.0,
-          y: -2.0,
+          y: 2.0,
         )),
         LineTo(Point(
           x: -2.0,
+          y: -2.0,
+        )),
+        LineTo(Point(
+          x: 2.0,
+          y: -2.0,
+        )),
+        LineTo(Point(
+          x: 2.0,
           y: 2.0,
         )),
         LineTo(Point(
@@ -529,16 +537,8 @@ expression: "(top, contours)"
           y: 2.0,
         )),
         LineTo(Point(
-          x: 2.0,
-          y: 2.0,
-        )),
-        LineTo(Point(
-          x: 2.0,
-          y: -2.0,
-        )),
-        LineTo(Point(
           x: -2.0,
-          y: -2.0,
+          y: 2.0,
         )),
         ClosePath,
       ]),
@@ -552,11 +552,11 @@ expression: "(top, contours)"
           y: 2.0,
         )),
         LineTo(Point(
-          x: -1.5,
+          x: 1.5,
           y: -1.0,
         )),
         LineTo(Point(
-          x: 1.5,
+          x: -1.5,
           y: -1.0,
         )),
         LineTo(Point(
@@ -571,20 +571,20 @@ expression: "(top, contours)"
     Contour(
       path: BezPath([
         MoveTo(Point(
-          x: -0.1,
-          y: 0.0,
-        )),
-        LineTo(Point(
           x: 0.0,
           y: 2.0,
+        )),
+        LineTo(Point(
+          x: -0.1,
+          y: 0.0,
         )),
         LineTo(Point(
           x: 0.1,
           y: 0.0,
         )),
         LineTo(Point(
-          x: -0.1,
-          y: 0.0,
+          x: 0.0,
+          y: 2.0,
         )),
         ClosePath,
       ]),

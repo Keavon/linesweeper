@@ -26,7 +26,7 @@ Topology(
     inner: [
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
@@ -40,27 +40,27 @@ Topology(
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -2,
+          shape_a: 2,
           shape_b: 0,
         ),
       ),
@@ -70,7 +70,7 @@ Topology(
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
       ),
@@ -80,13 +80,13 @@ Topology(
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(

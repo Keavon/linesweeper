@@ -19,18 +19,6 @@ expression: "(top, contours)"
   winding: OutputSegVec(
     inner: [
       HalfSegmentWindingNumbers(
-        counter_clockwise: -1,
-        clockwise: 0,
-      ),
-      HalfSegmentWindingNumbers(
-        counter_clockwise: 0,
-        clockwise: -1,
-      ),
-      HalfSegmentWindingNumbers(
-        counter_clockwise: -1,
-        clockwise: 0,
-      ),
-      HalfSegmentWindingNumbers(
         counter_clockwise: 1,
         clockwise: 0,
       ),
@@ -39,8 +27,20 @@ expression: "(top, contours)"
         clockwise: 1,
       ),
       HalfSegmentWindingNumbers(
+        counter_clockwise: 1,
+        clockwise: 0,
+      ),
+      HalfSegmentWindingNumbers(
+        counter_clockwise: -1,
+        clockwise: 0,
+      ),
+      HalfSegmentWindingNumbers(
         counter_clockwise: 0,
-        clockwise: 1,
+        clockwise: -1,
+      ),
+      HalfSegmentWindingNumbers(
+        counter_clockwise: 0,
+        clockwise: -1,
       ),
     ],
   ),
@@ -271,17 +271,17 @@ expression: "(top, contours)"
           x: -1.0,
           y: 0.0,
         )),
-        LineTo(Point(
-          x: 0.00000000000000016653345369377348,
-          y: 0.0,
-        )),
         CurveTo(Point(
-          x: -0.5,
-          y: -0.25,
-        ), Point(
           x: -1.0,
           y: -0.5,
         ), Point(
+          x: -0.5,
+          y: -0.25,
+        ), Point(
+          x: 0.0,
+          y: 0.0,
+        )),
+        LineTo(Point(
           x: -1.0,
           y: 0.0,
         )),
@@ -296,18 +296,18 @@ expression: "(top, contours)"
           x: 0.00000000000000016653345369377348,
           y: 0.0,
         )),
-        CurveTo(Point(
-          x: 0.5,
-          y: 0.25,
-        ), Point(
-          x: 1.0,
-          y: 0.5,
-        ), Point(
+        LineTo(Point(
           x: 1.0,
           y: 0.0,
         )),
-        LineTo(Point(
-          x: 0.00000000000000016653345369377348,
+        CurveTo(Point(
+          x: 1.0,
+          y: 0.5,
+        ), Point(
+          x: 0.5,
+          y: 0.25,
+        ), Point(
+          x: 0.0,
           y: 0.0,
         )),
         ClosePath,

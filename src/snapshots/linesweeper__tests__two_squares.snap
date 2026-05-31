@@ -8,23 +8,23 @@ Contours(
       path: BezPath([
         MoveTo(Point(
           x: 0.0,
-          y: 0.0,
+          y: 0.5,
         )),
         LineTo(Point(
           x: 0.0,
-          y: 0.5,
-        )),
-        LineTo(Point(
-          x: 0.5,
-          y: 0.5,
+          y: 0.0,
         )),
         LineTo(Point(
           x: 0.5,
           y: 0.0,
         )),
         LineTo(Point(
+          x: 0.5,
+          y: 0.5,
+        )),
+        LineTo(Point(
           x: 0.0,
-          y: 0.0,
+          y: 0.5,
         )),
         ClosePath,
       ]),

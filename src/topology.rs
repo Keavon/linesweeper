@@ -751,7 +751,7 @@ impl<W: WindingNumber> Topology<W> {
             for new_seg in connected_segs.connected_down() {
                 let prev_winding = winding.clone();
                 let orientation = segments.positively_oriented(new_seg);
-                winding += W::single(self.tag[new_seg], orientation);
+                winding += W::single(self.tag[new_seg], !orientation);
                 let windings = HalfSegmentWindingNumbers {
                     clockwise: prev_winding,
                     counter_clockwise: winding.clone(),
@@ -786,7 +786,7 @@ impl<W: WindingNumber> Topology<W> {
             for (new_seg, same_orientation) in hsegs {
                 let prev_w = w.clone();
                 let orientation = same_orientation == segments.positively_oriented(new_seg);
-                w += W::single(self.tag[new_seg], orientation);
+                w += W::single(self.tag[new_seg], !orientation);
                 let windings = HalfSegmentWindingNumbers {
                     counter_clockwise: w.clone(),
                     clockwise: prev_w,
@@ -976,43 +976,44 @@ impl<W: WindingNumber> Topology<W> {
 
     /// Checks whether one of the input sets has a "normal" boundary.
     ///
-    /// We say the boundary is "normal" if the winding number just to the left
-    /// of the boundary is always 1.
+    /// We say the boundary is "normal" if the winding number just to the right
+    /// of the boundary is always 1. Our convention is that the winding number is 1
+    /// for a clockwise curve in y-down coordinates.
     ///
     /// For example, this set (traced out by two disjoint contours) has a normal
     /// boundary:
     ///
     /// ```text
-    ///   ╭───<───╮
+    ///   ╭───>───╮
     ///   │xxxxxxx│
-    ///   │xxxxxxx│  ╭───<───╮
-    ///   ╰───>───╯  │xxxxxxx│
+    ///   │xxxxxxx│  ╭───>───╮
+    ///   ╰───<───╯  │xxxxxxx│
     ///              │xxxxxxx│
-    ///              ╰───>───╯
+    ///              ╰───<───╯
     /// ```
     ///
     /// This example does not have a normal boundary, because one of the contours
     /// goes the wrong way (and so its winding numbers are -1, not 1).
     ///
     /// ```text
-    ///   ╭───<───╮
+    ///   ╭───>───╮
     ///   │xxxxxxx│
-    ///   │xxxxxxx│  ╭───>───╮
-    ///   ╰───>───╯  │xxxxxxx│
+    ///   │xxxxxxx│  ╭───<───╮
+    ///   ╰───<───╯  │xxxxxxx│
     ///              │xxxxxxx│
-    ///              ╰───<───╯
+    ///              ╰───>───╯
     /// ```
     ///
     /// This example does not have a normal boundary, because it has some places with
     /// a winding number of 2.
     ///
     /// ```text
-    ///   ╭───<───╮
+    ///   ╭───>───╮
     ///   │xxxxxxx│
-    ///   │xxxxx╭───>───╮
-    ///   ╰───>─│─╯xxxxx│
+    ///   │xxxxx╭───<───╮
+    ///   ╰───<─│─╯xxxxx│
     ///         │xxxxxxx│
-    ///         ╰───<───╯
+    ///         ╰───>───╯
     /// ```
     ///
     /// Up to precision issues, the output of [`Topology::contours`] will
@@ -1028,12 +1029,12 @@ impl<W: WindingNumber> Topology<W> {
         self.out_segments_of(tag).all(|out_idx| {
             let w = &self.winding[out_idx];
 
-            // Find the winding number to the left, as we walk in the original
+            // Find the winding number to the right, as we walk in the original
             // orientation.
             let w = if self.positively_oriented[out_idx] {
-                &w.counter_clockwise
-            } else {
                 &w.clockwise
+            } else {
+                &w.counter_clockwise
             };
             w.of_tag(tag) == W::single(tag, true)
         })
@@ -1306,6 +1307,9 @@ impl<W: WindingNumber> Topology<W> {
         // slightly sketch indexing, because we need to refer to the outer contour even though
         // we haven't finished generating it. We solve this by reserving a slot for the unfinished
         // outer contour as soon as we start walking it.
+        //
+        // FIXME: I think this is not correct for multiply-nested contours. The innermost contour
+        // will think that the outermost contour is its parent.
         let mut ret = Contours::default();
         let mut seg_contour: Vec<Option<ContourIdx>> = vec![None; self.winding.inner.len()];
 
@@ -1327,7 +1331,7 @@ impl<W: WindingNumber> Topology<W> {
                 continue;
             }
 
-            // We found a boundary segment. Let's start by scanning left to figure out where we
+            // We found a boundary segment. Let's start by scanning west to figure out where we
             // are relative to existing contours.
             let contour_idx = ContourIdx(ret.contours.len());
             let mut contour = Contour::default();
@@ -1341,7 +1345,7 @@ impl<W: WindingNumber> Topology<W> {
             }
             if let Some(west) = west_seg {
                 if let Some(west_contour) = seg_contour[west.0] {
-                    // Is the thing just to our left inside or outside the output set?
+                    // Is the thing just to our west inside or outside the output set?
                     let outside = !inside(self.winding_counter_clockwise(west.first_half()));
                     if outside == ret.contours[west_contour.0].outer {
                         // They're an outer contour, and there's exterior between us and them,
@@ -1351,6 +1355,9 @@ impl<W: WindingNumber> Topology<W> {
                         contour.outer = outside;
                         debug_assert!(outside || contour.parent.is_some());
                     } else {
+                        // They're an outer contour, and there's interior between us and them,
+                        // or they're an inner contour and there's exterior between us.
+                        // That means they're our parent.
                         contour.parent = Some(west_contour);
                         contour.outer = !ret.contours[west_contour.0].outer;
                     }
@@ -1362,8 +1369,8 @@ impl<W: WindingNumber> Topology<W> {
             ret.contours.push(contour);
 
             // First, arrange the orientation so that the interior is on our
-            // left as we walk.
-            let (start, mut next) = if inside(&self.winding[idx].counter_clockwise) {
+            // right as we walk.
+            let (start, mut next) = if inside(self.winding_clockwise(idx.first_half())) {
                 (idx.first_half(), idx.second_half())
             } else {
                 (idx.second_half(), idx.first_half())
@@ -1374,19 +1381,19 @@ impl<W: WindingNumber> Topology<W> {
             let mut segs = Vec::new();
             last_visit[self.point_idx[start]] = Some(0);
 
-            debug_assert!(inside(self.winding_counter_clockwise(start)));
+            debug_assert!(inside(self.winding_clockwise(start)));
             loop {
                 visited[next.idx.0] = true;
 
-                debug_assert!(inside(self.winding_clockwise(next)));
-                debug_assert!(!inside(self.winding_counter_clockwise(next)));
+                debug_assert!(inside(self.winding_counter_clockwise(next)));
+                debug_assert!(!inside(self.winding_clockwise(next)));
 
-                // Walk clockwise around the point until we find the next segment
+                // Walk counter-clockwise around the point until we find the next segment
                 // that's on the boundary.
-                let mut nbr = self.point_neighbors[next].clockwise;
-                debug_assert!(inside(self.winding_counter_clockwise(nbr)));
-                while inside(self.winding_clockwise(nbr)) {
-                    nbr = self.point_neighbors[nbr].clockwise;
+                let mut nbr = self.point_neighbors[next].counter_clockwise;
+                debug_assert!(inside(self.winding_clockwise(nbr)));
+                while inside(self.winding_counter_clockwise(nbr)) {
+                    nbr = self.point_neighbors[nbr].counter_clockwise;
                 }
 
                 segs.push(next);
@@ -2092,8 +2099,8 @@ pub struct Contour {
     /// then they alternate: a contour is "outer" if and only if its parent isn't.
     ///
     /// As you walk along a contour, the "occupied" part of the set it represents is
-    /// on your left. This means that outer contours wind counter-clockwise and inner
-    /// contours wind clockwise.
+    /// on your right. This means that outer contours wind clockwise and inner
+    /// contours wind counter-clockwise.
     pub outer: bool,
 }
 
@@ -2112,14 +2119,14 @@ impl Default for Contour {
 /// Can be indexed with a [`ContourIdx`].
 ///
 /// A `Contour` represents a set as a hierarchical collection of closed paths, where
-/// each path has the set on its left (in a Y-down coordinate system). A very simple
+/// each path has the set on its left (in a y-down coordinate system). A very simple
 /// set is represented as just a single closed path:
 ///
 /// ```text
-///   ╭───<───╮
+///   ╭───>───╮
 ///   │xxxxxxx│
 ///   │xxxxxxx│
-///   ╰───>───╯
+///   ╰───<───╯
 /// ```
 ///
 /// (The `x`s represent the interior of the set, and the arrows show the orientation
@@ -2128,12 +2135,12 @@ impl Default for Contour {
 /// Two disjoint sets are represented as two unrelated closed paths:
 ///
 /// ```text
-///   ╭───<───╮
+///   ╭───>───╮
 ///   │xxxxxxx│
-///   │xxxxxxx│  ╭───<───╮
-///   ╰───>───╯  │xxxxxxx│
+///   │xxxxxxx│  ╭───>───╮
+///   ╰───<───╯  │xxxxxxx│
 ///              │xxxxxxx│
-///              ╰───>───╯
+///              ╰───<───╯
 /// ```
 ///
 /// The hierarchical structure appears when you have sets with holes: a set with a single
@@ -2141,13 +2148,13 @@ impl Default for Contour {
 /// boundary). Notice how the curves are oriented so that the set is always on the left.
 ///
 /// ```text
-///   ╭───<──────╮
+///   ╭───>──────╮
 ///   │xxxxxxxxxx│
-///   │xxx╭>─╮xxx│
+///   │xxx╭<─╮xxx│
 ///   │xxx│  │xxx│
-///   │xxx╰─<╯xxx│
+///   │xxx╰─>╯xxx│
 ///   │xxxxxxxxxx│
-///   ╰──────>───╯
+///   ╰──────<───╯
 /// ```
 ///
 /// A set can have multiple holes (and so a contour can have multiple children),
@@ -2471,36 +2478,30 @@ mod tests {
 
     #[test]
     fn normal_contours() {
-        let s = [[p(0.0, 0.0), p(0.0, 1.0), p(1.0, 1.0), p(1.0, 0.0)]];
+        let s = [[p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)]];
         assert!(Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
 
         // This one goes the wrong way around.
-        let s = [[p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)]];
+        let s = [[p(0.0, 0.0), p(0.0, 1.0), p(1.0, 1.0), p(1.0, 0.0)]];
         assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
 
         let s = [
-            [p(0.0, 0.0), p(0.0, 4.0), p(4.0, 4.0), p(4.0, 0.0)],
-            [p(1.0, 1.0), p(2.0, 1.0), p(2.0, 2.0), p(1.0, 2.0)],
-        ];
-        assert!(Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
-
-        let s = [
-            [p(0.0, 0.0), p(0.0, 4.0), p(4.0, 4.0), p(4.0, 0.0)],
-            [p(1.0, 1.0), p(2.0, 1.0), p(2.0, 2.0), p(1.0, 2.0)],
+            [p(0.0, 0.0), p(4.0, 0.0), p(4.0, 4.0), p(0.0, 4.0)],
+            [p(1.0, 1.0), p(1.0, 2.0), p(2.0, 2.0), p(2.0, 1.0)],
         ];
         assert!(Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
 
         // The inner contour goes the wrong way
         let s = [
             [p(0.0, 0.0), p(0.0, 4.0), p(4.0, 4.0), p(4.0, 0.0)],
-            [p(1.0, 1.0), p(1.0, 2.0), p(2.0, 2.0), p(2.0, 1.0)],
+            [p(1.0, 1.0), p(2.0, 1.0), p(2.0, 2.0), p(1.0, 2.0)],
         ];
         assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
 
         // Overlapping squares
         let s = [
-            [p(0.0, 0.0), p(0.0, 1.0), p(1.0, 1.0), p(1.0, 0.0)],
-            [p(0.5, 0.5), p(0.5, 1.5), p(1.5, 1.5), p(1.5, 0.5)],
+            [p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)],
+            [p(0.5, 0.5), p(1.5, 0.5), p(1.5, 1.5), p(0.5, 1.5)],
         ];
         assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
     }

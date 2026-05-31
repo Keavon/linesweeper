@@ -44,7 +44,7 @@ expression: "(&top, contours, top.build_scan_line_orders())"
     inner: [
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
@@ -58,7 +58,7 @@ expression: "(&top, contours, top.build_scan_line_orders())"
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
       ),
@@ -68,8 +68,38 @@ expression: "(&top, contours, top.build_scan_line_orders())"
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
+        ),
+      ),
+      HalfSegmentWindingNumbers(
+        counter_clockwise: BinaryWindingNumber(
+          shape_a: 0,
+          shape_b: 1,
+        ),
+        clockwise: BinaryWindingNumber(
+          shape_a: 0,
+          shape_b: 0,
+        ),
+      ),
+      HalfSegmentWindingNumbers(
+        counter_clockwise: BinaryWindingNumber(
+          shape_a: 0,
+          shape_b: 0,
+        ),
+        clockwise: BinaryWindingNumber(
+          shape_a: 0,
+          shape_b: 1,
+        ),
+      ),
+      HalfSegmentWindingNumbers(
+        counter_clockwise: BinaryWindingNumber(
+          shape_a: 0,
+          shape_b: 0,
+        ),
+        clockwise: BinaryWindingNumber(
+          shape_a: 0,
+          shape_b: 1,
         ),
       ),
       HalfSegmentWindingNumbers(
@@ -100,6 +130,16 @@ expression: "(&top, contours, top.build_scan_line_orders())"
         clockwise: BinaryWindingNumber(
           shape_a: 0,
           shape_b: -1,
+        ),
+      ),
+      HalfSegmentWindingNumbers(
+        counter_clockwise: BinaryWindingNumber(
+          shape_a: 0,
+          shape_b: -1,
+        ),
+        clockwise: BinaryWindingNumber(
+          shape_a: 0,
+          shape_b: 0,
         ),
       ),
       HalfSegmentWindingNumbers(
@@ -145,7 +185,7 @@ expression: "(&top, contours, top.build_scan_line_orders())"
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
           shape_a: 0,
-          shape_b: -1,
+          shape_b: 1,
         ),
         clockwise: BinaryWindingNumber(
           shape_a: 0,
@@ -154,47 +194,7 @@ expression: "(&top, contours, top.build_scan_line_orders())"
       ),
       HalfSegmentWindingNumbers(
         counter_clockwise: BinaryWindingNumber(
-          shape_a: 0,
-          shape_b: 0,
-        ),
-        clockwise: BinaryWindingNumber(
-          shape_a: 0,
-          shape_b: -1,
-        ),
-      ),
-      HalfSegmentWindingNumbers(
-        counter_clockwise: BinaryWindingNumber(
-          shape_a: 0,
-          shape_b: 0,
-        ),
-        clockwise: BinaryWindingNumber(
-          shape_a: 0,
-          shape_b: -1,
-        ),
-      ),
-      HalfSegmentWindingNumbers(
-        counter_clockwise: BinaryWindingNumber(
-          shape_a: 0,
-          shape_b: -1,
-        ),
-        clockwise: BinaryWindingNumber(
-          shape_a: 0,
-          shape_b: 0,
-        ),
-      ),
-      HalfSegmentWindingNumbers(
-        counter_clockwise: BinaryWindingNumber(
-          shape_a: 0,
-          shape_b: -1,
-        ),
-        clockwise: BinaryWindingNumber(
-          shape_a: 0,
-          shape_b: 0,
-        ),
-      ),
-      HalfSegmentWindingNumbers(
-        counter_clockwise: BinaryWindingNumber(
-          shape_a: -1,
+          shape_a: 1,
           shape_b: 0,
         ),
         clockwise: BinaryWindingNumber(
@@ -747,23 +747,23 @@ expression: "(&top, contours, top.build_scan_line_orders())"
       path: BezPath([
         MoveTo(Point(
           x: -2.0,
-          y: -2.0,
+          y: 2.0,
         )),
         LineTo(Point(
           x: -2.0,
-          y: 2.0,
-        )),
-        LineTo(Point(
-          x: 2.0,
-          y: 2.0,
+          y: -2.0,
         )),
         LineTo(Point(
           x: 2.0,
           y: -2.0,
         )),
         LineTo(Point(
+          x: 2.0,
+          y: 2.0,
+        )),
+        LineTo(Point(
           x: -2.0,
-          y: -2.0,
+          y: 2.0,
         )),
         ClosePath,
       ]),
@@ -774,23 +774,23 @@ expression: "(&top, contours, top.build_scan_line_orders())"
       path: BezPath([
         MoveTo(Point(
           x: -4.0,
-          y: -1.0,
+          y: 1.0,
         )),
         LineTo(Point(
           x: -4.0,
-          y: 1.0,
-        )),
-        LineTo(Point(
-          x: -3.0,
-          y: 1.0,
+          y: -1.0,
         )),
         LineTo(Point(
           x: -3.0,
           y: -1.0,
         )),
         LineTo(Point(
+          x: -3.0,
+          y: 1.0,
+        )),
+        LineTo(Point(
           x: -4.0,
-          y: -1.0,
+          y: 1.0,
         )),
         ClosePath,
       ]),
@@ -801,23 +801,23 @@ expression: "(&top, contours, top.build_scan_line_orders())"
       path: BezPath([
         MoveTo(Point(
           x: 3.0,
-          y: -1.0,
+          y: -0.5,
         )),
         LineTo(Point(
           x: 3.0,
-          y: -0.5,
-        )),
-        LineTo(Point(
-          x: 4.0,
-          y: -0.5,
+          y: -1.0,
         )),
         LineTo(Point(
           x: 4.0,
           y: -1.0,
         )),
         LineTo(Point(
+          x: 4.0,
+          y: -0.5,
+        )),
+        LineTo(Point(
           x: 3.0,
-          y: -1.0,
+          y: -0.5,
         )),
         ClosePath,
       ]),
@@ -828,23 +828,23 @@ expression: "(&top, contours, top.build_scan_line_orders())"
       path: BezPath([
         MoveTo(Point(
           x: 3.0,
-          y: 0.5,
+          y: 1.0,
         )),
         LineTo(Point(
           x: 3.0,
-          y: 1.0,
-        )),
-        LineTo(Point(
-          x: 4.0,
-          y: 1.0,
+          y: 0.5,
         )),
         LineTo(Point(
           x: 4.0,
           y: 0.5,
         )),
         LineTo(Point(
+          x: 4.0,
+          y: 1.0,
+        )),
+        LineTo(Point(
           x: 3.0,
-          y: 0.5,
+          y: 1.0,
         )),
         ClosePath,
       ]),
