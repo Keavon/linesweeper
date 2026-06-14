@@ -1564,7 +1564,7 @@ impl<W: WindingNumber> Topology<W> {
     /// correct but subject to numerical error. This method perturbs the segments so
     /// that the sweep-line's ordering decisions are exactly correct.
     ///
-    /// The main downside of this method (as compared with [`Topology::compute_positions_correct`])
+    /// The main downside of this method (as compared with [`Topology::compute_positions`])
     /// is that it may cause many more subdivisions. It's also usually slower.
     pub fn compute_positions_correct(&self) -> OutputSegVec<PositionedOutputSeg> {
         // TODO: reuse the cache from the sweep-line
