@@ -74,13 +74,12 @@ pub fn monotonic_bezier(u: &mut Unstructured<'_>) -> Result<CubicBez, arbitrary:
     let p2 = point_at_most(p3.y, u)?;
 
     let ret = CubicBez::new(p0, p1, p2, p3);
-    Ok(geom::monotonic_pieces(ret)
+    Ok(geom::monotonic_cubic_pieces(ret)
         .into_iter()
-        .find(|c| c.piece.p0.y < c.piece.p3.y)
-        // unwrap: we started with p0 having smaller y, so there must be
-        // a monotonic component that's increasing in y.
+        .find(|x| x.piece.end().y > x.piece.start().y)
         .unwrap()
-        .piece)
+        .piece
+        .to_kurbo_cubic())
 }
 
 /// Generate an arbitrary cubic Bezier, guaranteed to be monotonically increasing in y.
@@ -106,12 +105,10 @@ pub fn another_monotonic_bezier(
     let p2 = point_at_most(p3.y, u)?;
 
     let ret = CubicBez::new(p0, p1, p2, p3);
-    Ok(geom::monotonic_pieces(ret)
+    Ok(geom::monotonic_cubic_pieces(ret)
         .into_iter()
-        // The first piece is not necessarily y-increasing. Find
-        // one that is.
-        .find(|x| x.piece.p3.y > x.piece.p0.y)
-        .map(|c| c.piece)
+        .find(|x| x.piece.end().y > x.piece.start().y)
+        .map(|c| c.piece.to_kurbo_cubic())
         .unwrap_or(ret))
 }
 

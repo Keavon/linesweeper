@@ -117,6 +117,11 @@ enum SegmentInner {
         p0: Point,
         p1: Point,
     },
+    Quadratic {
+        p0: Point,
+        p1: Point,
+        p2: Point,
+    },
     Cubic {
         p0: Point,
         p1: Point,
@@ -129,6 +134,7 @@ impl std::fmt::Debug for Segment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.inner {
             SegmentInner::Line { p0, p1 } => write!(f, "{p0:?} -- {p1:?}"),
+            SegmentInner::Quadratic { p0, p1, p2 } => write!(f, "{p0:?} -- {p1:?} -- {p2:?}"),
             SegmentInner::Cubic { p0, p1, p2, p3 } => {
                 write!(f, "{p0:?} -- {p1:?} -- {p2:?} -- {p3:?}")
             }
@@ -170,10 +176,21 @@ fn force_monotonic(mut cub: CubicBez) -> Option<CubicBez> {
 pub(crate) struct MonotonicPiece {
     pub start_t: f64,
     pub end_t: f64,
-    pub piece: CubicBez,
+    pub piece: Segment,
+    pub positively_oriented: bool,
 }
 
-pub(crate) fn monotonic_pieces(cub: CubicBez) -> ArrayVec<MonotonicPiece, 3> {
+pub(crate) fn monotonic_cubic_pieces(cub: CubicBez) -> ArrayVec<MonotonicPiece, 3> {
+    fn to_seg(c: CubicBez) -> (Segment, bool) {
+        let (p0, p1, p2, p3, orient) = if (c.p0.y, c.p0.x) <= (c.p3.y, c.p3.x) {
+            (c.p0, c.p1, c.p2, c.p3, true)
+        } else {
+            (c.p3, c.p2, c.p1, c.p0, false)
+        };
+        let seg = Segment::monotonic_cubic(p0.into(), p1.into(), p2.into(), p3.into());
+        (seg, orient)
+    }
+
     let mut ret = ArrayVec::new();
     let q0 = cub.p1.y - cub.p0.y;
     let q1 = cub.p2.y - cub.p1.y;
@@ -199,8 +216,10 @@ pub(crate) fn monotonic_pieces(cub: CubicBez) -> ArrayVec<MonotonicPiece, 3> {
     for r in roots {
         let piece_before = cub.subsegment(last_r..r);
         if let Some(c) = force_monotonic(piece_before) {
+            let (piece, positively_oriented) = to_seg(c);
             ret.push(MonotonicPiece {
-                piece: c,
+                piece,
+                positively_oriented,
                 start_t: last_r,
                 end_t: r,
             });
@@ -210,8 +229,10 @@ pub(crate) fn monotonic_pieces(cub: CubicBez) -> ArrayVec<MonotonicPiece, 3> {
 
     let piece_before = cub.subsegment(last_r..1.0);
     if let Some(c) = force_monotonic(piece_before) {
+        let (piece, positively_oriented) = to_seg(c);
         ret.push(MonotonicPiece {
-            piece: c,
+            piece,
+            positively_oriented,
             start_t: last_r,
             end_t: 1.0,
         });
@@ -234,6 +255,19 @@ impl Segment {
         }
     }
 
+    /// Create a new quadratic segment that must be increasing in `y`.
+    pub fn monotonic_quadratic(p0: Point, p1: Point, p2: Point) -> Self {
+        if p2.y == p0.y {
+            // Ensure that horizontal segments are just represented by straight lines.
+            // TODO: maybe we should do something about degenerate C-shaped curves?
+            Self::straight(p0, p2)
+        } else {
+            Self {
+                inner: SegmentInner::Quadratic { p0, p1, p2 },
+            }
+        }
+    }
+
     /// Create a new segment that's just a straight line.
     ///
     /// `start` must be less than `end`.
@@ -247,7 +281,9 @@ impl Segment {
     /// The starting point (smallest in the sweep-line order) of this segment.
     pub fn start(&self) -> Point {
         match self.inner {
-            SegmentInner::Line { p0, .. } | SegmentInner::Cubic { p0, .. } => p0,
+            SegmentInner::Line { p0, .. }
+            | SegmentInner::Quadratic { p0, .. }
+            | SegmentInner::Cubic { p0, .. } => p0,
         }
     }
 
@@ -255,6 +291,7 @@ impl Segment {
     pub fn end(&self) -> Point {
         match self.inner {
             SegmentInner::Line { p1, .. } => p1,
+            SegmentInner::Quadratic { p2, .. } => p2,
             SegmentInner::Cubic { p3, .. } => p3,
         }
     }
@@ -262,11 +299,23 @@ impl Segment {
     /// Compatibility with `kurbo`'s cubics.
     pub fn to_kurbo_cubic(&self) -> kurbo::CubicBez {
         match self.inner {
-            SegmentInner::Line { p0, p1 } => {
-                let p0 = p0.to_kurbo();
-                let p3 = p1.to_kurbo();
+            SegmentInner::Line { p0: q0, p1: q1 } => {
+                let p0 = q0.to_kurbo();
+                let p3 = q1.to_kurbo();
                 let p1 = p0 + (1. / 3.) * (p3 - p0);
                 let p2 = p0 + (2. / 3.) * (p3 - p0);
+                kurbo::CubicBez { p0, p1, p2, p3 }
+            }
+            SegmentInner::Quadratic {
+                p0: q0,
+                p1: q1,
+                p2: q2,
+            } => {
+                let p0 = q0.to_kurbo();
+                let p3 = q2.to_kurbo();
+                let v1 = q1.to_kurbo().to_vec2();
+                let p1 = ((p0 + 2.0 * v1).to_vec2() / 3.0).to_point();
+                let p2 = ((p3 + 2.0 * v1).to_vec2() / 3.0).to_point();
                 kurbo::CubicBez { p0, p1, p2, p3 }
             }
             SegmentInner::Cubic { p0, p1, p2, p3 } => kurbo::CubicBez {
@@ -305,6 +354,7 @@ impl Segment {
     pub fn min_x(&self) -> f64 {
         match self.inner {
             SegmentInner::Line { p0, p1 } => p0.x.min(p1.x),
+            SegmentInner::Quadratic { p0, p1, p2 } => p0.x.min(p1.x).min(p2.x),
             SegmentInner::Cubic { p0, p1, p2, p3 } => p0.x.min(p1.x).min(p2.x).min(p3.x),
         }
     }
@@ -313,6 +363,7 @@ impl Segment {
     pub fn max_x(&self) -> f64 {
         match self.inner {
             SegmentInner::Line { p0, p1 } => p0.x.max(p1.x),
+            SegmentInner::Quadratic { p0, p1, p2 } => p0.x.max(p1.x).max(p2.x),
             SegmentInner::Cubic { p0, p1, p2, p3 } => p0.x.max(p1.x).max(p2.x).max(p3.x),
         }
     }
@@ -339,7 +390,10 @@ impl Segment {
                     p0.x + t * (p1.x - p0.x)
                 }
             }
-            SegmentInner::Cubic { .. } => solve_x_for_y(self.to_kurbo_cubic(), y),
+            // We could have a more optimized implementation for qudratics.
+            SegmentInner::Quadratic { .. } | SegmentInner::Cubic { .. } => {
+                solve_x_for_y(self.to_kurbo_cubic(), y)
+            }
         }
     }
 
@@ -353,7 +407,7 @@ impl Segment {
                 let end_x = self.at_y(end_y);
                 kurbo::Rect::from_points((start_x, start_y), (end_x, end_y))
             }
-            SegmentInner::Cubic { .. } => {
+            SegmentInner::Quadratic { .. } | SegmentInner::Cubic { .. } => {
                 let c = self.to_kurbo_cubic();
                 let t_min = solve_t_for_y(c, start_y);
                 let t_max = solve_t_for_y(c, end_y);
@@ -385,9 +439,10 @@ impl Segment {
     pub fn is_horizontal(&self) -> bool {
         match self.inner {
             SegmentInner::Line { p0, p1 } => p0.y == p1.y,
-            SegmentInner::Cubic { p0, p3, .. } => {
+            SegmentInner::Cubic { .. } | SegmentInner::Quadratic { .. } => {
                 debug_assert_ne!(
-                    p0.y, p3.y,
+                    self.start().y,
+                    self.end().y,
                     "horizontal segments should be represented by lines"
                 );
                 false

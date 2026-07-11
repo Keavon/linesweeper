@@ -4,7 +4,7 @@ use kurbo::BezPath;
 
 use crate::{
     curve::AlmostHorizontalDecomposition,
-    geom::{Point, Segment, monotonic_pieces},
+    geom::{Point, Segment, monotonic_cubic_pieces},
     num::CheapOrderedFloat,
 };
 
@@ -347,21 +347,10 @@ impl Segments {
                     }
                     _ => {
                         let cubic = to_cubic(seg);
-                        let cubics = monotonic_pieces(cubic);
+                        let cubics = monotonic_cubic_pieces(cubic);
                         for monotonic in cubics {
-                            let c = monotonic.piece;
-                            let (p0, p1, p2, p3, orient) = if (c.p0.y, c.p0.x) <= (c.p3.y, c.p3.x) {
-                                (c.p0, c.p1, c.p2, c.p3, true)
-                            } else {
-                                (c.p3, c.p2, c.p1, c.p0, false)
-                            };
-                            self.push_seg(Segment::monotonic_cubic(
-                                p0.into(),
-                                p1.into(),
-                                p2.into(),
-                                p3.into(),
-                            ));
-                            self.orientation.push(orient);
+                            self.push_seg(monotonic.piece);
+                            self.orientation.push(monotonic.positively_oriented);
                             self.split_from_predecessor
                                 .push((monotonic.start_t, monotonic.end_t));
                             self.input_segs.push(seg);
