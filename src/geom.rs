@@ -1,7 +1,7 @@
 //! Geometric primitives, like points and lines.
 
 use arrayvec::ArrayVec;
-use kurbo::{CubicBez, ParamCurve, ParamCurveExtrema};
+use kurbo::{CubicBez, ParamCurve, ParamCurveExtrema, QuadBez};
 use polycool::Quadratic;
 
 use crate::curve::{quadratic_signs, solve_t_for_y, solve_x_for_y};
@@ -142,35 +142,6 @@ impl std::fmt::Debug for Segment {
     }
 }
 
-// Imagine that `cub` is basically a monotonic cubic, in that we didn't find any
-// roots of its derivative. It could still have some starting and ending
-// tangents that aren't quite right, so fix them up if necessary.
-//
-// For numerical reasons, the output of this may not actually be strictly
-// monotonic. But it should be close.
-fn force_monotonic(mut cub: CubicBez) -> Option<CubicBez> {
-    if cub.p0.y < cub.p3.y {
-        cub.p1.y = cub.p0.y.max(cub.p1.y);
-        cub.p2.y = cub.p3.y.min(cub.p2.y);
-        Some(cub)
-    } else if cub.p3.y < cub.p0.y {
-        cub.p1.y = cub.p0.y.min(cub.p1.y);
-        cub.p2.y = cub.p3.y.max(cub.p2.y);
-        Some(cub)
-    } else if cub.p0 != cub.p3 {
-        // It's a horizontal segment (or very close to one). Replace it with
-        // a true horizontal segment.
-        Some(CubicBez {
-            p0: cub.p0,
-            p1: cub.p0 + (cub.p3 - cub.p0) * (1.0 / 3.0),
-            p2: cub.p0 + (cub.p3 - cub.p0) * (2.0 / 3.0),
-            p3: cub.p3,
-        })
-    } else {
-        None
-    }
-}
-
 /// A y-monotonic piece of a cubic Bezier.
 #[derive(Debug)]
 pub(crate) struct MonotonicPiece {
@@ -180,15 +151,107 @@ pub(crate) struct MonotonicPiece {
     pub positively_oriented: bool,
 }
 
+pub(crate) fn monotonic_pieces(s: kurbo::PathSeg) -> ArrayVec<MonotonicPiece, 3> {
+    match s {
+        kurbo::PathSeg::Line(ell) => {
+            let mut ret = ArrayVec::new();
+            let p0: Point = ell.p0.into();
+            let p1: Point = ell.p1.into();
+            let (p0, p1, positively_oriented) = if p0 <= p1 {
+                (p0, p1, true)
+            } else {
+                (p1, p0, false)
+            };
+            if p0 != p1 {
+                ret.push(MonotonicPiece {
+                    start_t: 0.0,
+                    end_t: 1.0,
+                    piece: Segment::straight(p0, p1),
+                    positively_oriented,
+                });
+            }
+            ret
+        }
+        kurbo::PathSeg::Quad(q) => monotonic_quadratic_pieces(q),
+        kurbo::PathSeg::Cubic(c) => monotonic_cubic_pieces(c),
+    }
+}
+
+/// This could return an `ArrayVec<_, 2>`, but by returning `ArrayVec<_, 3>` we
+/// make it the same return type as `monotonic_cubic_pieces`.
+fn monotonic_quadratic_pieces(q: QuadBez) -> ArrayVec<MonotonicPiece, 3> {
+    fn to_seg(q: QuadBez) -> Option<(Segment, bool)> {
+        let (p0, mut p1, p2, orient) = if (q.p0.y, q.p0.x) <= (q.p2.y, q.p2.x) {
+            (q.p0, q.p1, q.p2, true)
+        } else {
+            (q.p2, q.p1, q.p0, false)
+        };
+        if p0 != p2 {
+            // Our derivative-solving should have made this cubic monotonic, but
+            // there might be some numerical issues with the starting and ending
+            // tangents. Fix them up.
+            p1.y = p0.y.max(p1.y).min(p2.y);
+            let seg = Segment::monotonic_quadratic(p0.into(), p1.into(), p2.into());
+            Some((seg, orient))
+        } else {
+            None
+        }
+    }
+
+    // The derivative is 2(1 - t) (p1 - p0) + 2t (p2 - p1), and we want to solve
+    // for when the y coordinate of this derivative is zero.
+    let t = (q.p0.y - q.p1.y) / (q.p2.y - 2.0 * q.p1.y + q.p0.y);
+    if 0.0 < t && t < 1.0 {
+        let q0 = q.subsegment(0.0..t);
+        let q1 = q.subsegment(t..1.0);
+        if let (Some((piece0, orient0)), Some((piece1, orient1))) = (to_seg(q0), to_seg(q1)) {
+            let mut ret = ArrayVec::new();
+            ret.push(MonotonicPiece {
+                start_t: 0.0,
+                end_t: t,
+                piece: piece0,
+                positively_oriented: orient0,
+            });
+            ret.push(MonotonicPiece {
+                start_t: t,
+                end_t: 1.0,
+                piece: piece1,
+                positively_oriented: orient1,
+            });
+            return ret;
+        }
+    }
+
+    let mut ret = ArrayVec::new();
+    if let Some((piece, positively_oriented)) = to_seg(q) {
+        ret.push(MonotonicPiece {
+            start_t: 0.0,
+            end_t: 1.0,
+            piece,
+            positively_oriented,
+        });
+    }
+    ret
+}
+
 pub(crate) fn monotonic_cubic_pieces(cub: CubicBez) -> ArrayVec<MonotonicPiece, 3> {
-    fn to_seg(c: CubicBez) -> (Segment, bool) {
-        let (p0, p1, p2, p3, orient) = if (c.p0.y, c.p0.x) <= (c.p3.y, c.p3.x) {
+    fn to_seg(c: CubicBez) -> Option<(Segment, bool)> {
+        let (p0, mut p1, mut p2, p3, orient) = if (c.p0.y, c.p0.x) <= (c.p3.y, c.p3.x) {
             (c.p0, c.p1, c.p2, c.p3, true)
         } else {
             (c.p3, c.p2, c.p1, c.p0, false)
         };
-        let seg = Segment::monotonic_cubic(p0.into(), p1.into(), p2.into(), p3.into());
-        (seg, orient)
+        if p0 != p3 {
+            // Our derivative-solving should have made this cubic monotonic, but
+            // there might be some numerical issues with the starting and ending
+            // tangents. Fix them up.
+            p1.y = p0.y.max(p1.y);
+            p2.y = p3.y.min(p2.y);
+            let seg = Segment::monotonic_cubic(p0.into(), p1.into(), p2.into(), p3.into());
+            Some((seg, orient))
+        } else {
+            None
+        }
     }
 
     let mut ret = ArrayVec::new();
@@ -212,30 +275,33 @@ pub(crate) fn monotonic_cubic_pieces(cub: CubicBez) -> ArrayVec<MonotonicPiece, 
     }
 
     let mut last_r = 0.0;
-    // TODO: better handling for roots that are very close to 0.0 or 1.0
+    // We could try to remove very short segments, which could easily happen
+    // if the input curve has an initial or final tangent that's very close
+    // to horizontal. For now, we only remove segments that are exactly
+    // zero-length.
     for r in roots {
         let piece_before = cub.subsegment(last_r..r);
-        if let Some(c) = force_monotonic(piece_before) {
-            let (piece, positively_oriented) = to_seg(c);
+        if let Some((piece, positively_oriented)) = to_seg(piece_before) {
             ret.push(MonotonicPiece {
                 piece,
                 positively_oriented,
                 start_t: last_r,
                 end_t: r,
             });
+            last_r = r;
         }
-        last_r = r;
     }
 
     let piece_before = cub.subsegment(last_r..1.0);
-    if let Some(c) = force_monotonic(piece_before) {
-        let (piece, positively_oriented) = to_seg(c);
+    if let Some((piece, positively_oriented)) = to_seg(piece_before) {
         ret.push(MonotonicPiece {
             piece,
             positively_oriented,
             start_t: last_r,
             end_t: 1.0,
         });
+    } else if let Some(last_piece) = ret.last_mut() {
+        last_piece.end_t = 1.0;
     }
 
     ret

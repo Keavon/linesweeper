@@ -4,7 +4,7 @@ use kurbo::BezPath;
 
 use crate::{
     curve::AlmostHorizontalDecomposition,
-    geom::{Point, Segment, monotonic_cubic_pieces},
+    geom::{Point, Segment, monotonic_pieces},
     num::CheapOrderedFloat,
 };
 
@@ -326,39 +326,16 @@ impl Segments {
         while let Some(subpath) = subpaths.next() {
             let old_len = self.segs.len();
             for seg in kurbo::segments(subpath) {
-                match seg {
-                    kurbo::PathSeg::Line(ell) => {
-                        let p0: Point = ell.p0.into();
-                        let p1: Point = ell.p1.into();
-                        let (p0, p1, orient) = if p0 <= p1 {
-                            (p0, p1, true)
-                        } else {
-                            (p1, p0, false)
-                        };
-                        if p0 != p1 {
-                            self.push_seg(Segment::straight(p0, p1));
-                            self.orientation.push(orient);
-                            self.split_from_predecessor.push((0.0, 1.0));
-                            self.input_segs.push(seg);
-                            self.contour_prev
-                                .push(Some(SegIdx(self.segs.len().saturating_sub(2))));
-                            self.contour_next.push(Some(SegIdx(self.segs.len())));
-                        }
-                    }
-                    _ => {
-                        let cubic = to_cubic(seg);
-                        let cubics = monotonic_cubic_pieces(cubic);
-                        for monotonic in cubics {
-                            self.push_seg(monotonic.piece);
-                            self.orientation.push(monotonic.positively_oriented);
-                            self.split_from_predecessor
-                                .push((monotonic.start_t, monotonic.end_t));
-                            self.input_segs.push(seg);
-                            self.contour_prev
-                                .push(Some(SegIdx(self.segs.len().saturating_sub(2))));
-                            self.contour_next.push(Some(SegIdx(self.segs.len())));
-                        }
-                    }
+                let pieces = monotonic_pieces(seg);
+                for monotonic in pieces {
+                    self.push_seg(monotonic.piece);
+                    self.orientation.push(monotonic.positively_oriented);
+                    self.split_from_predecessor
+                        .push((monotonic.start_t, monotonic.end_t));
+                    self.input_segs.push(seg);
+                    self.contour_prev
+                        .push(Some(SegIdx(self.segs.len().saturating_sub(2))));
+                    self.contour_next.push(Some(SegIdx(self.segs.len())));
                 }
             }
             if old_len < self.segs.len() {
@@ -489,22 +466,6 @@ impl Segments {
     pub(crate) fn horiz_decomp(&self, idx: SegIdx) -> &AlmostHorizontalDecomposition {
         debug_assert!(!self.segs[idx].is_horizontal());
         &self.horizontal_decomps[idx]
-    }
-}
-
-// kurbo's PathSeg::to_cubic turns lines into degenerate cubics, which are numerically
-// annoying (e.g. they confuse the monotonicity checker). So we roll our own version,
-// but eventually we should just handle lines and quadratics without converting them.
-fn to_cubic(seg: kurbo::PathSeg) -> kurbo::CubicBez {
-    match seg {
-        kurbo::PathSeg::Line(kurbo::Line { p0, p1 }) => kurbo::CubicBez {
-            p0,
-            p1: p0 + (p1 - p0) * (1.0 / 3.0),
-            p2: p0 + (p1 - p0) * (2.0 / 3.0),
-            p3: p1,
-        },
-        kurbo::PathSeg::Quad(_) => seg.to_cubic(),
-        kurbo::PathSeg::Cubic(c) => c,
     }
 }
 

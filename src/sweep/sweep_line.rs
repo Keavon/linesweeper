@@ -1973,6 +1973,7 @@ mod tests {
                 .collect(),
         )
         .unwrap();
+        dbg!(&segs);
         insta::assert_ron_snapshot!(snapshot_outputs(segs, 0.25));
     }
 
