@@ -10,6 +10,7 @@
 use std::collections::BinaryHeap;
 
 use kurbo::{BezPath, CubicBez, ParamCurve};
+use polycool::Quadratic;
 
 use crate::{
     SegIdx, Segment, Segments,
@@ -242,6 +243,20 @@ pub struct PositionedOutputSeg {
 }
 
 impl PositionedOutputSeg {
+    /// Creates an output segment from a kurbo segment, truncated and perturbed at the endpoints.
+    pub fn from_seg(s: kurbo::PathSeg, start: kurbo::Point, end: kurbo::Point) -> Self {
+        if start.y == end.y {
+            // Horizontal segments are always straight.
+            PositionedOutputSeg::from_line((start, end))
+        } else {
+            match s {
+                kurbo::PathSeg::Line(_) => PositionedOutputSeg::from_line((start, end)),
+                kurbo::PathSeg::Quad(q) => PositionedOutputSeg::from_quad(q, start, end),
+                kurbo::PathSeg::Cubic(c) => PositionedOutputSeg::from_cubic(c, start, end),
+            }
+        }
+    }
+
     pub fn from_line(ell: impl Into<kurbo::Line>) -> Self {
         let mut path = BezPath::with_capacity(2);
         let ell = ell.into();
@@ -258,7 +273,7 @@ impl PositionedOutputSeg {
     /// The cubic is assumed to be monotonic in `y`. We assume that `p0.y < p3.y`, and
     /// both must be in the `y`-range of the cubic. The cubic is truncated to be between
     /// the heights `p0.y` and `p3.y`, and then perturbed horizontally so that it starts
-    /// exactly and at `p0` and ends exactly at `p1`.
+    /// exactly and at `p0` and ends exactly at `p3`.
     pub fn from_cubic(c: kurbo::CubicBez, p0: kurbo::Point, p3: kurbo::Point) -> Self {
         debug_assert!(p0.y >= c.p0.y);
         debug_assert!(p3.y <= c.p3.y);
@@ -280,6 +295,57 @@ impl PositionedOutputSeg {
         let mut path = BezPath::with_capacity(2);
         path.move_to(p0);
         path.curve_to(c.p1, c.p2, p3);
+        PositionedOutputSeg {
+            path,
+            copied_idx: Some(0),
+        }
+    }
+
+    /// Creates an output segment from a quadratic, truncated and perturbed at the endpoints.
+    ///
+    /// The cubic is assumed to be monotonic in `y`. We assume that `p0.y < p2.y`, and
+    /// both must be in the `y`-range of the cubic. The cubic is truncated to be between
+    /// the heights `p0.y` and `p2.y`, and then perturbed horizontally so that it starts
+    /// exactly and at `p0` and ends exactly at `p2`.
+    pub fn from_quad(q: kurbo::QuadBez, p0: kurbo::Point, p2: kurbo::Point) -> Self {
+        debug_assert!(p0.y >= q.p0.y);
+        debug_assert!(p2.y <= q.p2.y);
+        debug_assert!(p0.y < p2.y);
+
+        fn solve_t_for_y(q: kurbo::QuadBez, y: f64) -> f64 {
+            // Write the y coordinate of `q - y` as `at^2 + bt + c`.
+            let c = q.p0.y - y;
+            let b = 2.0 * (q.p1.y - q.p0.y);
+            let a = q.p0.y - 2.0 * q.p1.y + q.p2.y;
+            let roots = Quadratic::new([c, b, a]).roots();
+            for r in roots {
+                if (0.0..=1.0).contains(&r) {
+                    return r;
+                }
+            }
+            // If we land here, y should be close to one of the endpoints and it
+            // was just numerical error that pushed the root out of [0.0, 1.0].
+            // The only question is which endpoint.
+            if y >= 0.5 * (q.p0.y + q.p2.y) {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        let t0 = solve_t_for_y(q, p0.y);
+        let t2 = solve_t_for_y(q, p2.y);
+        let mut q = q.subsegment(t0..t2);
+
+        let dx0 = p0.x - q.p0.x;
+        let dx2 = p2.x - q.p2.x;
+
+        let s = ((q.p1.y - p0.y) / (p2.y - p0.y)).clamp(0.0, 1.0);
+
+        q.p1.x += (1.0 - s) * dx0 + s * dx2;
+
+        let mut path = BezPath::with_capacity(2);
+        path.move_to(p0);
+        path.quad_to(q.p1, p2);
         PositionedOutputSeg {
             path,
             copied_idx: Some(0),

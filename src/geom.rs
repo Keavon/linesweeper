@@ -393,6 +393,30 @@ impl Segment {
         }
     }
 
+    /// Compatibility with kurbo.
+    pub fn to_kurbo_seg(&self) -> kurbo::PathSeg {
+        match self.inner {
+            SegmentInner::Line { p0, p1 } => kurbo::Line {
+                p0: p0.to_kurbo(),
+                p1: p1.to_kurbo(),
+            }
+            .into(),
+            SegmentInner::Quadratic { p0, p1, p2 } => kurbo::QuadBez {
+                p0: p0.to_kurbo(),
+                p1: p1.to_kurbo(),
+                p2: p2.to_kurbo(),
+            }
+            .into(),
+            SegmentInner::Cubic { p0, p1, p2, p3 } => kurbo::CubicBez {
+                p0: p0.to_kurbo(),
+                p1: p1.to_kurbo(),
+                p2: p2.to_kurbo(),
+                p3: p3.to_kurbo(),
+            }
+            .into(),
+        }
+    }
+
     /// TODO: maybe From instead?
     pub fn from_kurbo_cubic(c: kurbo::CubicBez) -> Self {
         Self::monotonic_cubic(

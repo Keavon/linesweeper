@@ -1408,7 +1408,7 @@ impl<W: WindingNumber> Topology<W> {
                     // small contours. This means that `last_visit[p]` could be
                     // a false positive from an earlier contours. We handle this
                     // by double-checking that it was actually a time when this
-                    // contours visited `p`.
+                    // contour visited `p`.
                     .filter(|&idx| idx < segs.len() && self.point_idx[segs[idx].other_half()] == p);
                 if let Some(seg_idx) = last_visit_idx {
                     // We repeated a point, meaning that we've found an inner contour. Extract
@@ -1547,12 +1547,7 @@ impl<W: WindingNumber> Topology<W> {
             let orig_idx = self.orig_seg[idx];
             let seg = &self.segments[orig_idx];
 
-            if start.y == end.y || seg.is_line() {
-                // Horizontal segments are always straight.
-                output[idx] = PositionedOutputSeg::from_line((start, end));
-            } else {
-                output[idx] = PositionedOutputSeg::from_cubic(seg.to_kurbo_cubic(), start, end);
-            }
+            output[idx] = PositionedOutputSeg::from_seg(seg.to_kurbo_seg(), start, end);
         }
         output
     }

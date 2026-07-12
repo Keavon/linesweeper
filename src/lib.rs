@@ -296,4 +296,41 @@ mod tests {
             1e-6,
         );
     }
+
+    #[test]
+    fn quadratics_in_quadratics_out() {
+        let mut quad_path = BezPath::new();
+        quad_path.move_to((0.0, 0.0));
+        quad_path.quad_to((1.0, -5.0), (2.0, 0.0));
+        quad_path.quad_to((1.0, 5.0), (0.0, 0.0));
+
+        let mut rectangle = BezPath::new();
+        rectangle.move_to((-1.0, -1.0));
+        rectangle.line_to((-1.0, 1.0));
+        rectangle.line_to((3.0, 1.0));
+        rectangle.line_to((3.0, -1.0));
+        rectangle.line_to((-1.0, -1.0));
+
+        let mut segs = Segments::default();
+        segs.add_bez_path(&quad_path).unwrap();
+
+        let contours = binary_op(
+            &quad_path,
+            &rectangle,
+            FillRule::EvenOdd,
+            BinaryOp::Intersection,
+        )
+        .unwrap();
+        assert_eq!(contours.contours().count(), 1);
+        let contour = contours.contours().next().unwrap();
+        assert_eq!(
+            contour
+                .path
+                .elements()
+                .iter()
+                .filter(|el| matches!(el, &&kurbo::PathEl::QuadTo(..)))
+                .count(),
+            4
+        );
+    }
 }
