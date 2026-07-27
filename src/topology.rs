@@ -2218,6 +2218,16 @@ impl Contours {
         ret
     }
 
+    /// Returns the number of contours in the collection.
+    pub const fn len(&self) -> usize {
+        self.contours.len()
+    }
+
+    /// Returns `true` if the collection contains no contours.
+    pub const fn is_empty(&self) -> bool {
+        self.contours.is_empty()
+    }
+
     /// Iterates over all of the contours, ignoring the hierarchical structure.
     ///
     /// For example, if you're creating an SVG path out of all these contours then
