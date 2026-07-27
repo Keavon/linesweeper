@@ -2226,6 +2226,16 @@ impl Contours {
     pub fn contours(&self) -> impl Iterator<Item = &Contour> + '_ {
         self.contours.iter()
     }
+
+    /// Creates an owned iterator over all of the contours, ignoring the hierarchical
+    /// structure.
+    ///
+    /// For example, if you're creating an SVG path out of all these contours then
+    /// you don't need the hierarchical structure: the SVG renderer can figure that
+    /// out by itself.
+    pub fn into_contours(self) -> impl Iterator<Item = Contour> {
+        self.contours.into_iter()
+    }
 }
 
 impl std::ops::Index<ContourIdx> for Contours {
