@@ -1308,8 +1308,12 @@ impl<W: WindingNumber> Topology<W> {
         // we haven't finished generating it. We solve this by reserving a slot for the unfinished
         // outer contour as soon as we start walking it.
         //
-        // FIXME: I think this is not correct for multiply-nested contours. The innermost contour
-        // will think that the outermost contour is its parent.
+        // You might worry, as I did, that this construction can be nested. In fact, it doesn't
+        // matter if it is because we always walk the contours with the set to our right. So if
+        // our inner loop above had a further inner loop (say, attached to its parent at the
+        // bottom of the parent) then our initial contour walk won't visit that innermost loop. It
+        // will get picked up on a subsequent walk, by which point its parent will already be
+        // constructed and have an index.
         let mut ret = Contours::default();
         let mut seg_contour: Vec<Option<ContourIdx>> = vec![None; self.winding.inner.len()];
 
@@ -2114,7 +2118,7 @@ impl Default for Contour {
 /// Can be indexed with a [`ContourIdx`].
 ///
 /// A `Contour` represents a set as a hierarchical collection of closed paths, where
-/// each path has the set on its left (in a y-down coordinate system). A very simple
+/// each path has the set on its right (in a y-down coordinate system). A very simple
 /// set is represented as just a single closed path:
 ///
 /// ```text
@@ -2140,7 +2144,7 @@ impl Default for Contour {
 ///
 /// The hierarchical structure appears when you have sets with holes: a set with a single
 /// hole is represented as a contour (the outer boundary) with a child contour (the inner
-/// boundary). Notice how the curves are oriented so that the set is always on the left.
+/// boundary). Notice how the curves are oriented so that the set is always on the right.
 ///
 /// ```text
 ///   ╭───>──────╮
@@ -2499,6 +2503,82 @@ mod tests {
             [p(0.5, 0.5), p(1.5, 0.5), p(1.5, 1.5), p(0.5, 1.5)],
         ];
         assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
+    }
+
+    #[test]
+    fn nested_loop_heirarchy() {
+        // For a doubly-nested loop like this:
+        //            / \
+        //           /   \
+        //          /     \
+        //         /       \
+        //        /         \
+        //       /           \
+        //      /             \
+        //     /   ________    \
+        //    /    \  /\  /     \
+        //   /      \ └┘ /       \
+        //  /        \  /         \
+        // /          \/           \
+        // -------------------------
+        // Our contour-walking (which always produces simple curves) is supposed
+        // to create three nested contours.
+        let mut outer_triangle = BezPath::new();
+        outer_triangle.move_to((0.0, -100.0));
+        outer_triangle.line_to((100.0, 0.0));
+        outer_triangle.line_to((-100.0, 0.0));
+        outer_triangle.close_path();
+
+        let mut mid_triangle = outer_triangle;
+        mid_triangle.move_to((0.0, 0.0));
+        mid_triangle.line_to((10.0, -10.0));
+        mid_triangle.line_to((-10.0, -10.0));
+        mid_triangle.close_path();
+
+        let mut inner_triangle = mid_triangle.clone();
+        inner_triangle.move_to((0.0, -10.0));
+        inner_triangle.line_to((1.0, -9.0));
+        inner_triangle.line_to((-1.0, -9.0));
+        inner_triangle.close_path();
+
+        let top = Topology::from_path(&inner_triangle, 1e-6).unwrap();
+        let contours = top.contours(|&w| w % 2 != 0);
+        let contours = contours.contours().collect::<Vec<_>>();
+        assert_eq!(contours.len(), 3);
+        assert_eq!(contours[1].parent.unwrap().0, 0);
+        assert!(!contours[1].outer);
+        assert_eq!(contours[2].parent.unwrap().0, 1);
+        assert!(contours[2].outer);
+
+        // If we flip the innermost loop, it gets parented to the outermost.
+        //            / \
+        //           /   \
+        //          /     \
+        //         /       \
+        //        /         \
+        //       /           \
+        //      /             \
+        //     /   ________    \
+        //    /    \  /\  /     \
+        //   /      \ └┘ /       \
+        //  /        \  /         \
+        // /          \/           \
+        // -------------------------
+        // Our contour-walking (which always produces simple curves) is supposed
+        // to create three nested contours.
+        let mut flipped_inner_triangle = mid_triangle;
+        flipped_inner_triangle.move_to((0.0, -10.0));
+        flipped_inner_triangle.line_to((1.0, -11.0));
+        flipped_inner_triangle.line_to((-1.0, -11.0));
+        flipped_inner_triangle.close_path();
+        let top = Topology::from_path(&flipped_inner_triangle, 1e-6).unwrap();
+        let contours = top.contours(|&w| w % 2 != 0);
+        let contours = contours.contours().collect::<Vec<_>>();
+        assert_eq!(contours.len(), 3);
+        assert_eq!(contours[1].parent.unwrap().0, 0);
+        assert!(!contours[1].outer);
+        assert_eq!(contours[2].parent.unwrap().0, 0);
+        assert!(!contours[2].outer);
     }
 
     // Checks that all output segments intersect one another only at endpoints.
