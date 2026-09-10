@@ -278,4 +278,22 @@ mod tests {
         .unwrap();
         assert!(contours.contours().next().is_none());
     }
+
+    #[test]
+    fn repeated_points() {
+        Topology::from_polylines_binary(
+            [[
+                Point::new(0.0, 0.0),
+                Point::new(0.0, 0.0),
+                Point::new(1.0, 0.0),
+                Point::new(1.0, 1.0),
+            ]],
+            [[
+                Point::new(0.0, 0.0),
+                Point::new(0.0, 1.0),
+                Point::new(1.0, 1.0),
+            ]],
+            1e-6,
+        );
+    }
 }

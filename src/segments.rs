@@ -375,6 +375,9 @@ impl Segments {
         }
 
         for (p, q) in cyclic_pairs(&ps) {
+            if p == q {
+                continue;
+            }
             let (a, b, orient) = if p < q { (p, q, true) } else { (q, p, false) };
             self.push_seg(Segment::straight(*a, *b));
             self.orientation.push(orient);
@@ -456,6 +459,7 @@ impl Segments {
     pub fn check_invariants(&self) {
         for (idx, seg) in self.segs.iter() {
             assert!(seg.start() <= seg.end());
+            assert_ne!(seg.start(), seg.end());
             if let Some(next_idx) = self.contour_next(idx) {
                 assert_eq!(self.oriented_end(idx), self.oriented_start(next_idx));
                 assert_eq!(self.contour_prev(next_idx), Some(idx));
