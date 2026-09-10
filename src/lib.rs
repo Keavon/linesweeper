@@ -95,7 +95,7 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// Computes a boolean operation between two sets, each of which is described as
-/// a collection of closed polylines.
+/// a collection of closed curves.
 ///
 /// This function calls [`binary_op_with_eps`] with an automatically-chosen
 /// accuracy parameter. The automatically-chosen accuracy is fairly
@@ -129,7 +129,7 @@ pub fn binary_op(
 }
 
 /// Computes a boolean operation between two sets, each of which is described as
-/// a collection of closed polylines.
+/// a collection of closed curves.
 ///
 /// The output paths will not exactly agree with the input paths in general.
 /// The accuracy parameter `eps` bounds how much they can differ.
