@@ -458,7 +458,16 @@ impl<'segs> Sweeper<'segs> {
                         (touch_y > y).then_some((touch_y, j, start_idx))
                     }
                 };
-                if let Some((int_y, left_idx, right_idx)) = int {
+                if let Some((int_y, left_idx, right_idx)) = int
+                    // We only keep intersections that happen before the end
+                    // of a segment. This is allowed because the ordering
+                    // invariants are closed and so they won't be violated right
+                    // at the end. And keeping out intersections-at-the-end
+                    // out works better with the boundary conditions of
+                    // [CurveOrder::entry_at].
+                    && int_y < seg.end().y
+                    && int_y < other.end().y
+                {
                     self.events.push(IntersectionEvent {
                         y: int_y,
                         left: self.line.seg(left_idx),
@@ -511,7 +520,10 @@ impl<'segs> Sweeper<'segs> {
                         (touch_y > y).then_some((touch_y, start_idx, j))
                     }
                 };
-                if let Some((int_y, left_idx, right_idx)) = int {
+                if let Some((int_y, left_idx, right_idx)) = int
+                    && int_y < seg.end().y
+                    && int_y < other.end().y
+                {
                     self.events.push(IntersectionEvent {
                         y: int_y,
                         left: self.line.seg(left_idx),
