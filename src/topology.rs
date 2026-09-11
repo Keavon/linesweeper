@@ -2020,7 +2020,7 @@ pub struct ContourIdx(pub usize);
 ///
 /// A contour has no repeated points, and its segments do not intersect.
 #[cfg_attr(test, derive(serde::Serialize))]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Contour {
     /// The contour's path, which is simple and closed.
     pub path: BezPath,
@@ -2166,7 +2166,7 @@ impl Default for Contour {
 /// in an SVG, it won't make a difference whether you fill them with a non-zero
 /// or an even-odd fill rule.
 #[cfg_attr(test, derive(serde::Serialize))]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Contours {
     contours: Vec<Contour>,
 }
