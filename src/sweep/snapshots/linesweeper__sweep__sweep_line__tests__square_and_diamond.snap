@@ -119,6 +119,54 @@ expression: "snapshot_outputs(segs, eps)"
     ],
   ),
   Output(
+    y: 0.995,
+    order: SegmentOrder(
+      segs: [
+        SegmentOrderEntry(
+          seg: SegIdx(7),
+          exit: false,
+          enter: false,
+          lower_bound: -1.01,
+          upper_bound: 0.01,
+          in_changed_interval: false,
+          old_idx: None,
+          old_seg: None,
+        ),
+        SegmentOrderEntry(
+          seg: SegIdx(3),
+          exit: false,
+          enter: false,
+          lower_bound: -0.01,
+          upper_bound: 0.01,
+          in_changed_interval: false,
+          old_idx: None,
+          old_seg: None,
+        ),
+        SegmentOrderEntry(
+          seg: SegIdx(4),
+          exit: false,
+          enter: false,
+          lower_bound: -0.01,
+          upper_bound: 1.01,
+          in_changed_interval: false,
+          old_idx: None,
+          old_seg: None,
+        ),
+        SegmentOrderEntry(
+          seg: SegIdx(1),
+          exit: false,
+          enter: false,
+          lower_bound: 0.99,
+          upper_bound: 1.01,
+          in_changed_interval: false,
+          old_idx: None,
+          old_seg: None,
+        ),
+      ],
+    ),
+    changed: [],
+  ),
+  Output(
     y: 1.0,
     order: SegmentOrder(
       segs: [
@@ -176,6 +224,34 @@ expression: "snapshot_outputs(segs, eps)"
         )),
       ),
     ],
+  ),
+  Output(
+    y: 1.9975,
+    order: SegmentOrder(
+      segs: [
+        SegmentOrderEntry(
+          seg: SegIdx(6),
+          exit: false,
+          enter: false,
+          lower_bound: -1.01,
+          upper_bound: 0.01,
+          in_changed_interval: false,
+          old_idx: None,
+          old_seg: None,
+        ),
+        SegmentOrderEntry(
+          seg: SegIdx(5),
+          exit: false,
+          enter: false,
+          lower_bound: -0.01,
+          upper_bound: 1.01,
+          in_changed_interval: false,
+          old_idx: None,
+          old_seg: None,
+        ),
+      ],
+    ),
+    changed: [],
   ),
   Output(
     y: 2.0,

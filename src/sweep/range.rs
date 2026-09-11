@@ -1,4 +1,4 @@
-use crate::{num::CheapOrderedFloat, SegIdx};
+use crate::{SegIdx, num::CheapOrderedFloat};
 
 use super::{ChangedInterval, OutputEvent, SweepLine};
 

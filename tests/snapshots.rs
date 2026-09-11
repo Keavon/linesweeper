@@ -2,7 +2,7 @@ use kurbo::{Affine, BezPath, ParamCurve as _, Point, Rect, Vec2};
 use libtest_mimic::{Arguments, Failed, Trial};
 use linesweeper::{
     Segment, Segments,
-    sweep::{SweepLineBuffers, SweepLineRange, SweepLineRangeBuffers, Sweeper},
+    sweep::{SweepLineBuffers, SweepLineRange, SweepLineRangeBuffers, Sweeper, Correctness},
     topology::Topology,
 };
 use std::{
@@ -60,7 +60,7 @@ fn position_snapshot_diffs() -> Vec<Trial> {
             let p = p.unwrap();
             let name = input_path_base(&p).display().to_string();
             Trial::test(name, || {
-                generate_position_snapshot(p.clone(), false).or(generate_position_snapshot(p, true))
+                generate_position_snapshot(p.clone(), false).and(generate_position_snapshot(p, true))
             })
         })
         .collect()
@@ -76,7 +76,7 @@ fn output_snapshot_diffs() -> Vec<Trial> {
             let p = p.unwrap();
             let name = input_path_base(&p).display().to_string();
             Trial::test(name, || {
-                generate_output_snapshot(p.clone(), false).or(generate_output_snapshot(p, true))
+                generate_output_snapshot(p.clone(), false).and(generate_output_snapshot(p, true))
             })
         })
         .collect()
@@ -420,12 +420,10 @@ fn generate_position_snapshot(path: PathBuf, correct: bool) -> Result<(), Failed
         .collect();
 
     let eps = 16.0;
-    let top = Topology::from_paths_binary(&bez, &BezPath::new(), eps).unwrap();
-    let out_paths = if correct {
-        top.compute_positions_correct()
-    } else {
-        top.compute_positions()
-    };
+    let correctness = if correct { Correctness::ReallyCorrect } else { Correctness::GoodEnough };
+    let top =
+        Topology::<i32>::from_paths_with_correctness([(&bez, ())], eps, correctness).unwrap();
+    let out_paths = top.compute_positions();
 
     let pad = 2.0 * eps;
     let bbox = top.bounding_box();
@@ -502,12 +500,10 @@ fn generate_output_snapshot(path: PathBuf, correct: bool) -> Result<(), Failed> 
         .collect();
 
     let eps = 1.0;
-    let top = Topology::from_path(&bez, eps).unwrap();
-    let contours = if correct {
-        top.contours_correct(|w| w % 2 == 0)
-    } else {
-        top.contours(|w| w % 2 == 0)
-    };
+    let correctness = if correct { Correctness::ReallyCorrect } else { Correctness::GoodEnough };
+    let top =
+        Topology::<i32>::from_paths_with_correctness([(&bez, ())], eps, correctness).unwrap();
+    let contours = top.contours(|w| w % 2 == 0);
 
     let pad = 2.0 * eps;
     let bbox = top.bounding_box();

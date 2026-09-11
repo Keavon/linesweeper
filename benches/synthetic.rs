@@ -4,9 +4,8 @@ use gungraun::{library_benchmark, library_benchmark_group, main};
 
 use kurbo::BezPath;
 use linesweeper::{
-    binary_op,
+    BinaryOp, FillRule, Point, binary_op,
     generators::{checkerboard, slanted_checkerboard, slanties},
-    BinaryOp, FillRule, Point,
 };
 
 fn to_bez(points: &[Vec<Point>]) -> BezPath {

@@ -4,6 +4,7 @@ expression: "(&top, contours, top.build_scan_line_orders())"
 ---
 (Topology(
   eps: 0.01,
+  correctness: GoodEnough,
   tag: [
     A,
     A,

@@ -209,9 +209,16 @@ impl CurveOrder {
             return Some(CurveInteraction::Cross(y));
         }
 
-        // If this interval is the last one, we'll say there's no touch.
-        // It will get handled at the endpoint anyway.
-        let (_, next_y1, next_order) = iter.next()?;
+        let cross_y = (y0 + y1) / 2.0;
+
+        // If this interval is the last one, we'll say there's a touch
+        // halfway through this interval. (We used to say that there
+        // was no touch, on the theory that we'd handle the touch at
+        // the end of the segments. That was too hopeful: it was
+        // basically a more aggressive version than the TODO below.)
+        let Some((_, next_y1, next_order)) = iter.next() else {
+            return Some(CurveInteraction::Touch(cross_y));
+        };
 
         // TODO: This will have the effect of emitting an intersection event
         // halfway (in y) between the two definite orders. This doesn't necessarily
@@ -222,7 +229,6 @@ impl CurveOrder {
         //
         // We could just emit y0. That would be safe, but give less pretty results
         // in practice.
-        let cross_y = (y0 + y1) / 2.0;
         match next_order {
             Order::Right => Some(CurveInteraction::Cross(cross_y)),
             Order::Left => {
@@ -233,7 +239,7 @@ impl CurveOrder {
                 }
             }
             Order::Ish => {
-                // The current order is Ish, and adjacent orders get merged
+                // The current order is Ish and adjacent orders get merged,
                 // so the next one isn't Ish.
                 unreachable!();
             }

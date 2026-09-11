@@ -6,9 +6,8 @@ use kurbo::BezPath;
 use svg::Document;
 
 use linesweeper::{
-    binary_op,
+    BinaryOp, FillRule, binary_op,
     topology::{Contours, Topology},
-    BinaryOp, FillRule,
 };
 
 #[derive(Parser)]

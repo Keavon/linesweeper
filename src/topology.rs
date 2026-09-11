@@ -15,7 +15,8 @@ use crate::{
     position::PositionedOutputSeg,
     segments::{NonClosedPath, SegIdx, SegVec, Segments},
     sweep::{
-        SegmentsConnectedAtX, SweepLineBuffers, SweepLineRange, SweepLineRangeBuffers, Sweeper,
+        Correctness, SegmentsConnectedAtX, SweepLineBuffers, SweepLineRange, SweepLineRangeBuffers,
+        Sweeper,
     },
 };
 
@@ -384,6 +385,7 @@ impl std::fmt::Debug for PointNeighbors {
 #[derive(Clone, Debug)]
 pub struct Topology<W: WindingNumber> {
     eps: f64,
+    correctness: Correctness,
     /// The user-provided tags for each segment.
     tag: SegVec<W::Tag>,
     /// For each input segment, this is the list of output segments that we've started
@@ -504,6 +506,16 @@ impl<W: WindingNumber> Topology<W> {
     where
         Iter: IntoIterator<Item = (&'a BezPath, W::Tag)>,
     {
+	Self::from_paths_with_correctness(paths, eps, Correctness::GoodEnough)
+    }
+
+    /// Construct a new topology from a collection of paths and tags.
+    ///
+    /// See [`WindingNumber`] about the tags are for.
+    pub fn from_paths_with_correctness<'a, Iter>(paths: Iter, eps: f64, correctness: Correctness) -> Result<Self, NonClosedPath>
+    where
+        Iter: IntoIterator<Item = (&'a BezPath, W::Tag)>,
+    {
         let mut segments = Segments::default();
         let mut tag = Vec::new();
         for (p, t) in paths {
@@ -512,12 +524,23 @@ impl<W: WindingNumber> Topology<W> {
         }
         segments.update_enter_exit(0);
         segments.check_invariants();
-        Ok(Self::from_segments(segments, SegVec::from_vec(tag), eps))
+        Ok(Self::from_segments(
+            segments,
+            SegVec::from_vec(tag),
+            eps,
+	    correctness,
+        ))
     }
 
-    fn from_segments(segments: Segments, tag: SegVec<W::Tag>, eps: f64) -> Self {
+    fn from_segments(
+        segments: Segments,
+        tag: SegVec<W::Tag>,
+        eps: f64,
+        correctness: Correctness,
+    ) -> Self {
         let mut ret = Self {
             eps,
+            correctness,
             tag,
             open_segs: SegVec::with_size(segments.len()),
 
@@ -534,10 +557,9 @@ impl<W: WindingNumber> Topology<W> {
             positively_oriented: OutputSegVec::with_capacity(segments.len()),
             segments: Segments::default(),
         };
-        let mut sweep_state = Sweeper::new(&segments, eps);
+        let mut sweep_state = Sweeper::new_with_correctness(&segments, eps, correctness);
         let mut range_bufs = SweepLineRangeBuffers::default();
         let mut line_bufs = SweepLineBuffers::default();
-        //dbg!(&segments);
         while let Some(mut line) = sweep_state.next_line(&mut line_bufs) {
             while let Some(positions) = line.next_range(&mut range_bufs, &segments) {
                 let range = positions.seg_range();
@@ -1259,28 +1281,7 @@ impl<W: WindingNumber> Topology<W> {
     /// to compute a boolean "and" using the non-zero winding rule, `inside` should be
     /// `|w| w.shape_a != 0 && w.shape_b != 0`.
     pub fn contours(&self, inside: impl Fn(&W) -> bool) -> Contours {
-        let positions = self.compute_positions();
-        self.contours_for_positions(inside, positions)
-    }
-
-    /// Returns the contours of some set defined by this topology, with
-    /// correctness guarantees for the orderings.
-    ///
-    /// The callback function `inside` takes a winding number and returns `true`
-    /// if a point with that winding number should be in the resulting set. For example,
-    /// to compute a boolean "and" using the non-zero winding rule, `inside` should be
-    /// `|w| w.shape_a != 0 && w.shape_b != 0`.
-    ///
-    /// Compared to [`Topology::contours`], the main difference here is that the
-    /// output contours are guaranteed to be correctly ordered: if you evaluate the
-    /// output contours using exact math, you'll find that that satisfy the claimed
-    /// disjointness and containment properties. On the other hand, the results
-    /// returned by `Topology::contours` will *approximately* satisfy those properties.
-    ///
-    /// The main downside of this method (as compared with `Topology::contours`)
-    /// is that it may cause many more subdivisions. It's also usually slower.
-    pub fn contours_correct(&self, inside: impl Fn(&W) -> bool) -> Contours {
-        let positions = self.compute_positions_correct();
+	let positions = self.compute_positions();
         self.contours_for_positions(inside, positions)
     }
 
@@ -1539,10 +1540,18 @@ impl<W: WindingNumber> Topology<W> {
     }
 
     /// Computes paths for all the output segments.
+    pub fn compute_positions(&self) -> OutputSegVec<PositionedOutputSeg> {
+        match self.correctness {
+            Correctness::GoodEnough => self.compute_positions_good_enough(),
+            Correctness::ReallyCorrect => self.compute_positions_correct(),
+        }
+    }
+
+    /// Computes paths for all the output segments.
     ///
     /// TODO: We should allow passing in an "inside" callback and then only do
     /// positioning for the segments that are on the boundary.
-    pub fn compute_positions(&self) -> OutputSegVec<PositionedOutputSeg> {
+    fn compute_positions_good_enough(&self) -> OutputSegVec<PositionedOutputSeg> {
         let mut output = OutputSegVec::with_size(self.orig_seg.len());
         for idx in self.orig_seg.indices() {
             let start = self.points[self.point_idx[idx.first_half()]].to_kurbo();
@@ -1563,9 +1572,9 @@ impl<W: WindingNumber> Topology<W> {
     /// correct but subject to numerical error. This method perturbs the segments so
     /// that the sweep-line's ordering decisions are exactly correct.
     ///
-    /// The main downside of this method (as compared with [`Topology::compute_positions`])
+    /// The main downside of this method (as compared with [`Topology::compute_positions_good_enough`])
     /// is that it may cause many more subdivisions. It's also usually slower.
-    pub fn compute_positions_correct(&self) -> OutputSegVec<PositionedOutputSeg> {
+    fn compute_positions_correct(&self) -> OutputSegVec<PositionedOutputSeg> {
         // TODO: reuse the cache from the sweep-line
         let mut cmp = ComparisonCache::new(self.eps, self.eps / 2.0);
         let mut endpoints = HalfOutputSegVec::with_size(self.orig_seg.len());
@@ -1827,7 +1836,12 @@ impl Topology<BinaryWindingNumber> {
         shape_a.resize(segments.len(), OneOfTwo::A);
         segments.add_closed_polylines(set_b);
         shape_a.resize(segments.len(), OneOfTwo::B);
-        Self::from_segments(segments, SegVec::from_vec(shape_a), eps)
+        Self::from_segments(
+            segments,
+            SegVec::from_vec(shape_a),
+            eps,
+            Correctness::GoodEnough,
+        )
     }
 
     /// Creates a new `Topology` from two Bézier paths.
@@ -2503,6 +2517,21 @@ mod tests {
             [p(0.5, 0.5), p(1.5, 0.5), p(1.5, 1.5), p(0.5, 1.5)],
         ];
         assert!(!Topology::from_polylines_binary(s, EMPTY, 1e-5).has_normal_contours(OneOfTwo::A));
+    }
+
+    #[test]
+    fn invalid_sweep_order_repro() {
+        let polys = [
+            vec![p(1.0, 0.33681665819045015), p(1.0, -1.0)],
+            vec![p(2.0, 0.0), p(0.9109561480029991, 1.000000000000005)],
+            vec![
+                p(1.0, 1.0),
+                p(1.0, -1.0),
+                p(1.0877400346065769, 1.0000000000000102),
+                p(1.0, -1.0),
+            ],
+        ];
+        let _top = Topology::from_polylines_binary(polys, EMPTY, 0.1);
     }
 
     #[test]

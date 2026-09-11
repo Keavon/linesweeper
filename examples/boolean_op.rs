@@ -7,9 +7,8 @@ use skrifa::{FontRef, MetadataProvider};
 use svg::Document;
 
 use linesweeper::{
-    generators,
+    Point, generators,
     topology::{BinaryWindingNumber, Topology},
-    Point,
 };
 use linesweeper_util::{outline_to_bezpath, svg_to_bezpaths};
 

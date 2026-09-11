@@ -18,6 +18,28 @@ use crate::{
 
 use super::{OutputEvent, SweepLineRange, SweepLineRangeBuffers};
 
+/// How hard we should try to make the output actually correct.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(serde::Serialize))]
+pub enum Correctness {
+    /// The output contours are only guaranteed to be approximately
+    /// correctly ordered. If you evaluate them with exact math, you
+    /// may find, for example, that two sets we claim to be disjoint
+    /// in fact have a small overlap. The size of this hypothetical
+    /// overlap is bounded by the tolerance parameter.
+    ///
+    /// This is usually the right choice, especially for graphics
+    /// applications.
+    GoodEnough,
+    /// The output contours are guaranteed to be correctly ordered: if
+    /// you evaluate the output contours using exact math, you'll find
+    /// that that satisfy the claimed disjointness and containment
+    /// properties. This sounds like a good thing, but it comes at a
+    /// substantial performance cost, and it usually produces output
+    /// contours with many more subdivisions than necessary.
+    ReallyCorrect,
+}
+
 #[cfg_attr(test, derive(serde::Serialize))]
 #[derive(Clone, Copy)]
 pub(crate) struct SegmentOrderEntry {
@@ -286,6 +308,7 @@ pub struct SweepLineBuffers {
 pub struct Sweeper<'a> {
     y: f64,
     eps: f64,
+    correctness: Correctness,
     pub(crate) line: SegmentOrder,
     events: EventQueue,
     segments: &'a Segments,
@@ -310,13 +333,18 @@ pub struct Sweeper<'a> {
 }
 
 impl<'segs> Sweeper<'segs> {
-    /// Creates a new sweeper for a collection of segments, and with a given tolerance.
-    pub fn new(segments: &'segs Segments, eps: f64) -> Self {
+    /// Creates a new sweeper for a collection of segments, and with a
+    /// given tolerance.
+    ///
+    /// The really correct mode doesn't actually change any of the
+    /// output orders, but it does emit extra events whenever lines
+    /// touch without crossing.
+    pub fn new_with_correctness(segments: &'segs Segments, eps: f64, correctness: Correctness) -> Self {
         let events = EventQueue::default();
-
         Sweeper {
             eps,
             line: SegmentOrder::default(),
+            correctness,
             y: events.next_y(segments).unwrap_or(f64::INFINITY),
             events,
             segments,
@@ -326,6 +354,12 @@ impl<'segs> Sweeper<'segs> {
             comparisons: RefCell::new(ComparisonCache::new(eps, eps / 2.0)),
             conservative_comparisons: RefCell::new(ComparisonCache::new(4.0 * eps, eps / 2.0)),
         }
+    }
+
+    /// Creates a new sweeper for a collection of segments, and with a
+    /// given tolerance.
+    pub fn new(segments: &'segs Segments, eps: f64) -> Self {
+	Self::new_with_correctness(segments, eps, Correctness::GoodEnough)
     }
 
     fn compare_segments(&self, i: SegIdx, j: SegIdx) -> RefMut<'_, CurveOrder> {
@@ -751,13 +785,15 @@ impl<'segs> Sweeper<'segs> {
                 self.insert(insertion_pos, seg);
             }
         } else {
-            // TODO: this is for handling the "touch but don't cross" case.
-            // As discussed in `intersection_scan_right`, maybe we should handle
+            // This is for handling the "touch but don't cross" case.
+            // As discussed in `intersection_scan_right`, maybe we could handle
             // this with a different kind of intersection event.
             //
-            // Currently, this leads to over-division for intersections (not touches)
+            // Currently, this leads to over-division for intersections
             // that were already handled.
-            self.segs_needing_positions.extend(right_idx..=left_idx);
+            if self.correctness == Correctness::ReallyCorrect {
+                self.segs_needing_positions.extend(right_idx..=left_idx);
+            }
 
             // We haven't changed the order of any segments, but the "touch" event
             // we just processed might have been a witness for the crossing invariant.
@@ -898,12 +934,13 @@ impl<'segs> Sweeper<'segs> {
                         let has_blocking_segment = self.blocking_segment(i, j).is_some();
                         assert!(
                             has_witness || has_blocking_segment,
-                            "segments {:?} and {:?} cross at {:?}, but there is no witness. y={}, intersections={:?}",
+                            "segments {:?} and {:?} cross at {:?}, but there is no witness. y={}, intersections={:?}, line={:?}",
                             self.line.segs[i].seg,
                             self.line.segs[j].seg,
                             y_int,
                             self.y,
-                            self.events.intersection
+                            self.events.intersection,
+                            &self.line,
                         );
                     }
                 }

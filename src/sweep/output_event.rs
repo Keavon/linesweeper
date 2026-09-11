@@ -1,4 +1,4 @@
-use crate::{num::CheapOrderedFloat, SegIdx};
+use crate::{SegIdx, num::CheapOrderedFloat};
 
 /// Describes the interaction between a line segment and a sweep-line.
 ///

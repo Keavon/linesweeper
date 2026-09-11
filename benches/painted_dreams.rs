@@ -1,7 +1,7 @@
 use gungraun::{library_benchmark, library_benchmark_group, main};
 use kurbo::BezPath;
 
-use linesweeper::{binary_op_with_eps, BinaryOp, FillRule};
+use linesweeper::{BinaryOp, FillRule, binary_op_with_eps};
 
 fn painted_dreams_paths(eps: f64) -> (BezPath, BezPath, f64) {
     let path_a = BezPath::from_svg("M0,340C161.737914,383.575765 107.564182,490.730587 273,476 C419,463 481.741198,514.692273 481.333333,768 C481.333333,768 -0,768 -0,768 C-0,768 0,340 0,340 Z").unwrap();

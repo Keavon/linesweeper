@@ -4,6 +4,7 @@ expression: "(top, contours)"
 ---
 (Topology(
   eps: 0.01,
+  correctness: GoodEnough,
   tag: [
     A,
     A,
