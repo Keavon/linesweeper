@@ -112,10 +112,10 @@ pub struct CurveOrderIter<'a, T> {
 /// The different ways in which two curves can interact.
 #[derive(Clone, Copy, Debug)]
 pub enum CurveInteraction {
-    /// The curves cross at a given height.
-    Cross(f64),
-    /// The curves touch at a given height, but don't actually cross.
-    Touch(f64),
+    /// The curves cross between two heights.
+    Cross(f64, f64),
+    /// The curves touch between two heights, but don't actually cross.
+    Touch(f64, f64),
 }
 
 impl<T: Copy> Iterator for CurveOrderIter<'_, T> {
@@ -198,7 +198,10 @@ impl CurveOrder {
     /// We "imagine" that our curve is to the left, but we don't actually insist
     /// on it: if our curve is actually to the right at `y` we just say that
     /// they cross immediately.
-    pub fn next_touch_after(&self, y: f64) -> Option<CurveInteraction> {
+    pub fn next_touch_after(
+        &self,
+        y: f64,
+    ) -> Option<CurveInteraction> {
         let mut iter = self
             .iter()
             .skip_while(|(_start, end, _order)| end <= &y)
@@ -206,34 +209,18 @@ impl CurveOrder {
 
         let (y0, y1, order) = iter.next()?;
         if order == Order::Right {
-            return Some(CurveInteraction::Cross(y));
+            return Some(CurveInteraction::Cross(y, y));
         }
 
-        let cross_y = (y0 + y1) / 2.0;
-
-        // If this interval is the last one, we'll say there's a touch
-        // halfway through this interval. (We used to say that there
-        // was no touch, on the theory that we'd handle the touch at
-        // the end of the segments. That was too hopeful: it was
-        // basically a more aggressive version than the TODO below.)
         let Some((_, next_y1, next_order)) = iter.next() else {
-            return Some(CurveInteraction::Touch(cross_y));
+            return Some(CurveInteraction::Touch(y0, y1));
         };
 
-        // TODO: This will have the effect of emitting an intersection event
-        // halfway (in y) between the two definite orders. This doesn't necessarily
-        // match the guarantees that we require: for the "stronger" crossing
-        // invariants mentioned in the write-up, when scanning left from index j
-        // and comparing to index i, we need to emit the intersection event before
-        // i's lower bound crosses j.
-        //
-        // We could just emit y0. That would be safe, but give less pretty results
-        // in practice.
         match next_order {
-            Order::Right => Some(CurveInteraction::Cross(cross_y)),
+            Order::Right => Some(CurveInteraction::Cross(y0, y1)),
             Order::Left => {
                 if y < y0 {
-                    Some(CurveInteraction::Touch(cross_y))
+                    Some(CurveInteraction::Touch(y0, y1))
                 } else {
                     self.next_touch_after(next_y1)
                 }

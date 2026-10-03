@@ -8,7 +8,7 @@ use std::cell::{RefCell, RefMut};
 use std::ops::DerefMut;
 
 use crate::{
-    curve::{self, CurveOrder, Order},
+    curve::{self, CurveInteraction, CurveOrder, Order},
     geom::Segment,
     num::CheapOrderedFloat,
     order::ComparisonCache,
@@ -17,6 +17,26 @@ use crate::{
 };
 
 use super::{OutputEvent, SweepLineRange, SweepLineRangeBuffers};
+
+/// Because we associate curve touches and crossings as ranges of
+/// heights (and not just a single height), we have some choice as to
+/// where we actually handle the crossing. In the write-up, there are
+/// a few requirements for the intersection event depending on the
+/// context where it was calculated (e.g. whether it was for an
+/// intersection event or an exit event).
+///
+/// In the actual code, we're a little less careful about the strict
+/// requirements than the write-up. But we do need to distinguish a
+/// couple of cases, at least.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum WhichTouch {
+    /// Choose a touch height that's sort of in the middle of the
+    /// allowed range.
+    Mid,
+    /// Choose a touch height that's sort of at the end of the allowed
+    /// range.
+    Late,
+}
 
 /// How hard we should try to make the output actually correct.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -339,7 +359,11 @@ impl<'segs> Sweeper<'segs> {
     /// The really correct mode doesn't actually change any of the
     /// output orders, but it does emit extra events whenever lines
     /// touch without crossing.
-    pub fn new_with_correctness(segments: &'segs Segments, eps: f64, correctness: Correctness) -> Self {
+    pub fn new_with_correctness(
+        segments: &'segs Segments,
+        eps: f64,
+        correctness: Correctness,
+    ) -> Self {
         let events = EventQueue::default();
         Sweeper {
             eps,
@@ -359,7 +383,7 @@ impl<'segs> Sweeper<'segs> {
     /// Creates a new sweeper for a collection of segments, and with a
     /// given tolerance.
     pub fn new(segments: &'segs Segments, eps: f64) -> Self {
-	Self::new_with_correctness(segments, eps, Correctness::GoodEnough)
+        Self::new_with_correctness(segments, eps, Correctness::GoodEnough)
     }
 
     fn compare_segments(&self, i: SegIdx, j: SegIdx) -> RefMut<'_, CurveOrder> {
@@ -384,6 +408,7 @@ impl<'segs> Sweeper<'segs> {
         self.check_invariants();
 
         let y = self.events.next_y(self.segments)?;
+        debug_assert!(y >= self.y);
         self.advance(y);
         self.check_invariants();
 
@@ -446,7 +471,7 @@ impl<'segs> Sweeper<'segs> {
         self.horizontals.clear();
     }
 
-    fn intersection_scan_right(&mut self, start_idx: usize) {
+    fn intersection_scan_right(&mut self, start_idx: usize, which: WhichTouch) {
         let seg_idx = self.line.seg(start_idx);
         let y = self.y;
 
@@ -485,23 +510,18 @@ impl<'segs> Sweeper<'segs> {
             let touch = self
                 .compare_segments(seg_idx, other_idx)
                 .next_touch_after(y);
-            if let Some(touch) = touch {
-                let int = match touch {
-                    curve::CurveInteraction::Cross(cross_y) => Some((y.max(cross_y), start_idx, j)),
-                    curve::CurveInteraction::Touch(touch_y) => {
-                        (touch_y > y).then_some((touch_y, j, start_idx))
-                    }
+            if let Some(int_y) = touch.and_then(|touch| choose_cross_height(touch, y, which)) {
+                let (left_idx, right_idx) = match touch {
+                    Some(curve::CurveInteraction::Touch(..)) => (j, start_idx),
+                    _ => (start_idx, j),
                 };
-                if let Some((int_y, left_idx, right_idx)) = int
-                    // We only keep intersections that happen before the end
-                    // of a segment. This is allowed because the ordering
-                    // invariants are closed and so they won't be violated right
-                    // at the end. And keeping out intersections-at-the-end
-                    // out works better with the boundary conditions of
-                    // [CurveOrder::entry_at].
-                    && int_y < seg.end().y
-                    && int_y < other.end().y
-                {
+                // We only keep intersections that happen before the end
+                // of a segment. This is allowed because the ordering
+                // invariants are closed and so they won't be violated right
+                // at the end. And keeping out intersections-at-the-end
+                // out works better with the boundary conditions of
+                // [CurveOrder::entry_at].
+                if int_y < seg.end().y && int_y < other.end().y {
                     self.events.push(IntersectionEvent {
                         y: int_y,
                         left: self.line.seg(left_idx),
@@ -522,7 +542,7 @@ impl<'segs> Sweeper<'segs> {
     }
 
     // This is basically the same as `intersection_scan_right`, so maybe it's worth combining them.
-    fn intersection_scan_left(&mut self, start_idx: usize) {
+    fn intersection_scan_left(&mut self, start_idx: usize, which: WhichTouch) {
         let seg_idx = self.line.seg(start_idx);
         let y = self.y;
 
@@ -547,17 +567,12 @@ impl<'segs> Sweeper<'segs> {
             let touch = self
                 .compare_segments(other_idx, seg_idx)
                 .next_touch_after(y);
-            if let Some(touch) = touch {
-                let int = match touch {
-                    curve::CurveInteraction::Cross(cross_y) => Some((y.max(cross_y), j, start_idx)),
-                    curve::CurveInteraction::Touch(touch_y) => {
-                        (touch_y > y).then_some((touch_y, start_idx, j))
-                    }
+            if let Some(int_y) = touch.and_then(|touch| choose_cross_height(touch, y, which)) {
+                let (left_idx, right_idx) = match touch {
+                    Some(curve::CurveInteraction::Touch(..)) => (start_idx, j),
+                    _ => (j, start_idx),
                 };
-                if let Some((int_y, left_idx, right_idx)) = int
-                    && int_y < seg.end().y
-                    && int_y < other.end().y
-                {
+                if int_y < seg.end().y && int_y < other.end().y {
                     self.events.push(IntersectionEvent {
                         y: int_y,
                         left: self.line.seg(left_idx),
@@ -579,15 +594,15 @@ impl<'segs> Sweeper<'segs> {
 
     fn scan_for_removal(&mut self, pos: usize) {
         if pos > 0 {
-            self.intersection_scan_right(pos - 1);
-            self.intersection_scan_left(pos - 1);
+            self.intersection_scan_right(pos - 1, WhichTouch::Mid);
+            self.intersection_scan_left(pos - 1, WhichTouch::Mid);
         }
     }
 
     fn insert(&mut self, pos: usize, seg: SegmentOrderEntry) {
         self.line.segs.insert(pos, seg);
-        self.intersection_scan_right(pos);
-        self.intersection_scan_left(pos);
+        self.intersection_scan_right(pos, WhichTouch::Mid);
+        self.intersection_scan_left(pos, WhichTouch::Mid);
     }
 
     fn handle_enter(&mut self, seg_idx: SegIdx) {
@@ -700,8 +715,8 @@ impl<'segs> Sweeper<'segs> {
         self.line.segs[pos].exit = true;
         self.line.segs[pos].lower_bound = x0.min(x1) - self.eps;
         self.line.segs[pos].upper_bound = x0.max(x1) + self.eps;
-        self.intersection_scan_right(pos);
-        self.intersection_scan_left(pos);
+        self.intersection_scan_right(pos, WhichTouch::Mid);
+        self.intersection_scan_left(pos, WhichTouch::Mid);
         self.add_seg_needing_position(pos, false);
     }
 
@@ -782,7 +797,25 @@ impl<'segs> Sweeper<'segs> {
             let insertion_pos = right_idx + 1 - to_move.len();
 
             for seg in removed {
-                self.insert(insertion_pos, seg);
+                // This is almost the same as
+		// self.insert(insertion_pos, seg), except that we use
+		// the "late" touching point in some
+		// circumstances. The late touching point is allowed
+		// here (because the removal scans above have ensured
+		// the crossing invariant for everything except the
+		// segment that we're "inserting").
+		//
+		// Choosing the late touching point ensures that our y
+		// keeps moving forwards, because if our shuffling in
+		// this `handle_intersection` has caused some new
+		// intersection event and we choose that event's
+		// latest possible `y`, that event must have strictly
+		// larger `y` than our current `y` (if not, it would
+		// violate the cyclic order property).
+                let which = WhichTouch::Late;
+                self.line.segs.insert(insertion_pos, seg);
+                self.intersection_scan_right(insertion_pos, which);
+                self.intersection_scan_left(insertion_pos, which);
             }
         } else {
             // This is for handling the "touch but don't cross" case.
@@ -798,8 +831,8 @@ impl<'segs> Sweeper<'segs> {
             // We haven't changed the order of any segments, but the "touch" event
             // we just processed might have been a witness for the crossing invariant.
             // So we need to scan.
-            self.intersection_scan_right(right_idx);
-            self.intersection_scan_left(left_idx);
+            self.intersection_scan_right(right_idx, WhichTouch::Mid);
+            self.intersection_scan_left(left_idx, WhichTouch::Mid);
         }
     }
 
@@ -906,13 +939,12 @@ impl<'segs> Sweeper<'segs> {
                 let segi = self.line.seg(i);
                 let segj = self.line.seg(j);
 
-                if let Some(next_touch) = self.compare_segments(segi, segj).next_touch_after(self.y)
+                let touch = self.compare_segments(segi, segj).next_touch_after(self.y);
+                if let Some(y_int) =
+                    touch.and_then(|touch| choose_cross_height(touch, self.y, WhichTouch::Late))
                 {
-                    let (y_int, really) = match next_touch {
-                        curve::CurveInteraction::Cross(y) => (y, true),
-                        curve::CurveInteraction::Touch(y) => (y, y > self.y),
-                    };
-                    if y_int >= self.y && really {
+                    let is_cross = matches!(touch, Some(CurveInteraction::Cross(..)));
+                    if y_int >= self.y && is_cross {
                         // Find an event between i and j.
                         let is_between = |idx: SegIdx| -> bool {
                             self.line
@@ -1713,6 +1745,33 @@ fn merge_adjacent(intervals: &mut Vec<ChangedInterval>) {
         }
     }
     intervals.truncate(write_idx + 1);
+}
+
+/// Choose a valid crossing height given a range of possibilities and
+/// the current height of the sweep-line.
+fn choose_cross_height(
+    interaction: CurveInteraction,
+    cur_y: f64,
+    which: WhichTouch,
+) -> Option<f64> {
+    // TODO: This "mid" will have the effect of emitting an intersection event
+    // halfway (in y) between the two definite orders. This doesn't necessarily
+    // match the guarantees that we require: for the "stronger" crossing
+    // invariants mentioned in the write-up, when scanning left from index j
+    // and comparing to index i, we need to emit the intersection event before
+    // i's lower bound crosses j.
+    //
+    // We could just emit y0. That would be safe, but give less pretty results
+    // in practice.
+    let (mid, end) = match interaction {
+        CurveInteraction::Cross(y0, y1) | CurveInteraction::Touch(y0, y1) => ((y0 + y1) / 2.0, y1),
+    };
+    debug_assert!(end >= cur_y);
+    match (interaction, which, mid <= cur_y) {
+        (CurveInteraction::Cross(..), WhichTouch::Late, true) => Some(end),
+        (CurveInteraction::Touch(..), _, true) => None,
+        _ => Some(mid.max(cur_y)),
+    }
 }
 
 #[cfg(test)]
