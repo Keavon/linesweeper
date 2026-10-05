@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0 - 2026-10-05
+
+### Changed
+
+- Boolean operations now attempt to preserve quadratic segments: they will no
+  longer be automatically converted into cubics (issue 2774a82).
+
+### Fixed
+
+- Fixed a panic with polylines that have degenerate segments (issue da2b71b).
+- Fixed a panic with intersections exactly at the end of segments (issue f8732c7).
+- Fixed a panic (in slow-asserts mode only) from an ordering violation (issue df03063).
+- Fixed an infinite loop (issue a140a5f).
+
+### Added
+
+- Added some convenience methods to `Contours` (patch d4a09be).
+
 ## 0.4.0 - 2026-06-14
 
 0.4.0 is the first release with a changelog entry; for previous releases, we
