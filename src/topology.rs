@@ -1296,6 +1296,147 @@ impl<W: WindingNumber> Topology<W> {
         self.contours_for_positions(inside, positions)
     }
 
+    /// Labels the faces that this topology divides the plane into: the connected
+    /// regions bounded by its output segments.
+    ///
+    /// Unlike the sets [`Topology::contours`] describes, faces are told apart by the
+    /// segments between them rather than by their winding numbers, so two regions
+    /// with the same winding number are separate faces unless they connect.
+    pub fn faces(&self) -> Faces<W> {
+        let segment_count = self.winding.inner.len();
+        let side = |idx: OutputSegIdx, clockwise: bool| 2 * idx.0 + usize::from(!clockwise);
+        let unbounded_side = 2 * segment_count;
+        let mut sets = DisjointSets::new(unbounded_side + 1);
+
+        for idx in self.segment_indices() {
+            // Going clockwise around a point, the region clockwise of each half-segment is
+            // the region counter-clockwise of the next one.
+            for half in [idx.first_half(), idx.second_half()] {
+                let next = self.point_neighbors[half].clockwise;
+                sets.union(
+                    side(half.idx, half.first_half),
+                    side(next.idx, !next.first_half),
+                );
+            }
+
+            // Just south of where a segment starts, the region on its clockwise side is the
+            // region on the counter-clockwise (east) side of the segment to its west, or the
+            // unbounded region if there's none. This joins a face's holes to its outline.
+            let mut west = self.scan_west[idx];
+            while let Some(west_idx) = west.filter(|&west_idx| self.deleted[west_idx]) {
+                west = self.scan_west[west_idx];
+            }
+            let west_side = west.map_or(unbounded_side, |west_idx| side(west_idx, false));
+            sets.union(side(idx, true), west_side);
+        }
+
+        // Number the faces densely, the unbounded one first.
+        let mut face_of_root = vec![None; unbounded_side + 1];
+        face_of_root[sets.find(unbounded_side)] = Some(0);
+        let mut windings = vec![W::default()];
+        let mut sides = OutputSegVec::with_size(segment_count);
+        for idx in self.segment_indices() {
+            let mut faces = [0; 2];
+            for (slot, clockwise) in [(0, true), (1, false)] {
+                let root = sets.find(side(idx, clockwise));
+                faces[slot] = *face_of_root[root].get_or_insert_with(|| {
+                    windings.push(if clockwise {
+                        self.winding[idx].clockwise.clone()
+                    } else {
+                        self.winding[idx].counter_clockwise.clone()
+                    });
+                    windings.len() - 1
+                });
+            }
+            sides[idx] = faces;
+        }
+
+        Faces {
+            sides,
+            windings,
+            positions: self.compute_positions(),
+        }
+    }
+
+    /// Returns the outlines of regions made of faces from [`Topology::faces`], indexed by
+    /// region, where `region` gives the region each face belongs to, if any.
+    ///
+    /// Each outline is a list of closed loops walked with the region on their right, so
+    /// filling them together by the non-zero rule gives exactly the region. All the regions
+    /// are walked in one pass, taking time linear in the size of the topology.
+    pub fn region_outlines(
+        &self,
+        faces: &Faces<W>,
+        region_count: usize,
+        region: impl Fn(usize) -> Option<usize>,
+    ) -> Vec<Vec<BezPath>> {
+        let region_clockwise = |half: HalfOutputSegIdx| region(faces.clockwise(half));
+        let region_counter_clockwise =
+            |half: HalfOutputSegIdx| region(faces.counter_clockwise(half));
+
+        let mut outlines = vec![Vec::new(); region_count];
+        let mut walked = HalfOutputSegVec::<bool>::with_size(self.winding.inner.len());
+        // As in `contours_for_positions`, a loop that comes back to a point it already passed
+        // through splits off there, and stale entries are told apart by checking the walk.
+        let mut last_visit = PointVec::with_capacity(self.points.inner.len());
+        last_visit.inner.resize(self.points.inner.len(), None);
+
+        for idx in self.segment_indices() {
+            for start in [idx.first_half(), idx.second_half()] {
+                let Some(current) =
+                    region_clockwise(start).filter(|&current| current < region_count)
+                else {
+                    continue;
+                };
+                if walked[start] || region_counter_clockwise(start) == Some(current) {
+                    continue;
+                }
+
+                // `segs` collects the end of each segment as we walk along it.
+                let mut segs = Vec::new();
+                let mut next = start.other_half();
+                walked[start] = true;
+                last_visit[self.point_idx[start]] = Some(0);
+
+                loop {
+                    // Walk counter-clockwise around the point until we find the next segment
+                    // with the region on its clockwise side and not its counter-clockwise one.
+                    let mut nbr = self.point_neighbors[next].counter_clockwise;
+                    while region_counter_clockwise(nbr) == Some(current) && nbr != next {
+                        nbr = self.point_neighbors[nbr].counter_clockwise;
+                    }
+                    debug_assert_eq!(region_clockwise(nbr), Some(current));
+
+                    segs.push(next);
+                    if nbr == start || walked[nbr] {
+                        break;
+                    }
+                    walked[nbr] = true;
+
+                    let p = self.point_idx[nbr];
+                    let last_visit_idx = last_visit[p].filter(|&idx| {
+                        idx < segs.len() && self.point_idx[segs[idx].other_half()] == p
+                    });
+                    if let Some(seg_idx) = last_visit_idx {
+                        outlines[current]
+                            .push(self.segs_to_path(&segs[seg_idx..], &faces.positions));
+                        segs.truncate(seg_idx);
+                    } else {
+                        last_visit[p] = Some(segs.len());
+                    }
+
+                    next = nbr.other_half();
+                }
+
+                if !segs.is_empty() {
+                    outlines[current].push(self.segs_to_path(&segs, &faces.positions));
+                }
+            }
+        }
+
+        outlines
+    }
+
     fn contours_for_positions(
         &self,
         inside: impl Fn(&W) -> bool,
@@ -2259,6 +2400,73 @@ impl Contours {
     }
 }
 
+/// The faces of a [`Topology`]: the connected regions its output segments divide the plane
+/// into, numbered densely with the unbounded region as face [`Faces::UNBOUNDED`].
+///
+/// Build this with [`Topology::faces`], then get the outlines of faces or groups of them
+/// from [`Topology::region_outlines`].
+#[derive(Debug)]
+pub struct Faces<W: WindingNumber> {
+    /// The faces on the clockwise and counter-clockwise sides of each output segment's first half.
+    sides: OutputSegVec<[usize; 2]>,
+    /// The winding number of each face.
+    windings: Vec<W>,
+    positions: OutputSegVec<PositionedOutputSeg>,
+}
+
+impl<W: WindingNumber> Faces<W> {
+    /// The face extending to infinity, outside everything.
+    pub const UNBOUNDED: usize = 0;
+
+    /// The number of faces, including the unbounded one.
+    pub fn count(&self) -> usize {
+        self.windings.len()
+    }
+
+    /// The winding number of every point in the face.
+    pub fn winding(&self, face: usize) -> &W {
+        &self.windings[face]
+    }
+
+    /// The face on the clockwise side of an output half-segment.
+    pub fn clockwise(&self, idx: HalfOutputSegIdx) -> usize {
+        self.sides[idx.idx][usize::from(!idx.first_half)]
+    }
+
+    /// The face on the counter-clockwise side of an output half-segment.
+    pub fn counter_clockwise(&self, idx: HalfOutputSegIdx) -> usize {
+        self.sides[idx.idx][usize::from(idx.first_half)]
+    }
+}
+
+/// A union-find forest over the integers below its size.
+struct DisjointSets {
+    parent: Vec<usize>,
+}
+
+impl DisjointSets {
+    fn new(size: usize) -> Self {
+        Self {
+            parent: (0..size).collect(),
+        }
+    }
+
+    fn find(&mut self, mut element: usize) -> usize {
+        while self.parent[element] != element {
+            self.parent[element] = self.parent[self.parent[element]];
+            element = self.parent[element];
+        }
+        element
+    }
+
+    fn union(&mut self, a: usize, b: usize) {
+        let (a, b) = (self.find(a), self.find(b));
+        if a != b {
+            self.parent[a] = b;
+        }
+    }
+}
+
 impl std::ops::Index<ContourIdx> for Contours {
     type Output = Contour;
 
@@ -2592,6 +2800,77 @@ mod tests {
         };
         assert!((area(|w| w.shape_a != 0) - shape.area().abs()).abs() < 1e-3);
         assert!((area(|w| w.shape_b != 0) - neighbor.area().abs()).abs() < 1e-3);
+    }
+
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> BezPath {
+        kurbo::Rect::new(x0, y0, x1, y1).to_path(0.1)
+    }
+
+    #[test]
+    fn faces_of_overlapping_squares() {
+        let top =
+            Topology::from_paths_binary(&rect(0.0, 0.0, 2.0, 2.0), &rect(1.0, 1.0, 3.0, 3.0), 1e-6)
+                .unwrap();
+        let faces = top.faces();
+        let mut windings: Vec<_> = (1..faces.count())
+            .map(|face| *faces.winding(face))
+            .map(|w| (w.shape_a, w.shape_b))
+            .collect();
+        windings.sort();
+        assert_eq!(
+            faces.winding(super::Faces::<super::BinaryWindingNumber>::UNBOUNDED),
+            &Default::default()
+        );
+        assert_eq!(windings, [(0, 1), (1, 0), (1, 1)]);
+    }
+
+    #[test]
+    fn faces_with_the_same_winding_stay_apart() {
+        let mut squares = rect(0.0, 0.0, 1.0, 1.0);
+        squares.extend(rect(2.0, 0.0, 3.0, 1.0).iter());
+        let top = Topology::from_path(&squares, 1e-6).unwrap();
+        let faces = top.faces();
+        assert_eq!(faces.count(), 3);
+        assert_eq!(top.contours(|&w| w != 0).contours().count(), 2);
+    }
+
+    #[test]
+    fn a_hole_is_its_own_face() {
+        let mut ring = rect(0.0, 0.0, 3.0, 3.0);
+        ring.extend(rect(1.0, 1.0, 2.0, 2.0).reverse_subpaths().iter());
+        let top = Topology::from_path(&ring, 1e-6).unwrap();
+        let faces = top.faces();
+        assert_eq!(faces.count(), 3);
+        let empty = (1..faces.count())
+            .filter(|&face| *faces.winding(face) == 0)
+            .count();
+        assert_eq!(
+            empty, 1,
+            "the hole has no winding but isn't the unbounded face"
+        );
+    }
+
+    #[test]
+    fn region_outlines_of_grouped_faces() {
+        let top =
+            Topology::from_paths_binary(&rect(0.0, 0.0, 2.0, 2.0), &rect(1.0, 1.0, 3.0, 3.0), 1e-6)
+                .unwrap();
+        let faces = top.faces();
+        // The first square's faces form one region and what's left of the second square another.
+        let region = |face: usize| {
+            let winding = faces.winding(face);
+            if winding.shape_a != 0 {
+                Some(0)
+            } else if winding.shape_b != 0 {
+                Some(1)
+            } else {
+                None
+            }
+        };
+        let outlines = top.region_outlines(&faces, 2, region);
+        let area = |loops: &Vec<BezPath>| loops.iter().map(|path| path.area()).sum::<f64>().abs();
+        assert!((area(&outlines[0]) - 4.0).abs() < 1e-9);
+        assert!((area(&outlines[1]) - 3.0).abs() < 1e-9);
     }
 
     #[test]
