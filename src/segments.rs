@@ -51,6 +51,9 @@ pub struct Segments {
     /// representation is wasteful, since we only need it for segments that
     /// got split.)
     pub(crate) input_segs: SegVec<kurbo::PathSeg>,
+    /// For each segment, the index of the input segment it came from among those of the path it
+    /// was added with.
+    pub(crate) input_index: SegVec<usize>,
 
     /// All the entrance heights, of segments, ordered by height.
     /// This includes horizontal segments.
@@ -288,11 +291,12 @@ impl Segments {
             return;
         }
 
-        for (p, q) in pairs(&ps) {
+        for (index, (p, q)) in pairs(&ps).enumerate() {
             let (a, b, orient) = if p < q { (p, q, true) } else { (q, p, false) };
             self.push_seg(Segment::straight(*a, *b));
             self.orientation.push(orient);
             self.split_from_predecessor.push((0.0, 1.0));
+            self.input_index.push(index);
             self.input_segs
                 .push(kurbo::PathSeg::Line((p.to_kurbo(), q.to_kurbo()).into()));
             self.contour_prev
@@ -361,6 +365,7 @@ impl Segments {
         let mut subpaths = Subpaths {
             inner: p.iter().peekable(),
         };
+        let mut index = 0;
         while let Some(subpath) = subpaths.next() {
             let old_len = self.segs.len();
             for seg in kurbo::segments(subpath) {
@@ -372,10 +377,12 @@ impl Segments {
                     self.split_from_predecessor
                         .push((monotonic.start_t, monotonic.end_t));
                     self.input_segs.push(seg);
+                    self.input_index.push(index);
                     self.contour_prev
                         .push(Some(SegIdx(self.segs.len().saturating_sub(2))));
                     self.contour_next.push(Some(SegIdx(self.segs.len())));
                 }
+                index += 1;
             }
             if old_len < self.segs.len() {
                 let start_idx = SegIdx(old_len);
@@ -413,7 +420,7 @@ impl Segments {
             return;
         }
 
-        for (p, q) in cyclic_pairs(&ps) {
+        for (index, (p, q)) in cyclic_pairs(&ps).enumerate() {
             if p == q {
                 continue;
             }
@@ -421,6 +428,7 @@ impl Segments {
             self.push_seg(Segment::straight(*a, *b));
             self.orientation.push(orient);
             self.split_from_predecessor.push((0.0, 1.0));
+            self.input_index.push(index);
             self.input_segs
                 .push(kurbo::PathSeg::Line((p.to_kurbo(), q.to_kurbo()).into()));
             self.contour_prev

@@ -499,9 +499,9 @@ pub struct Topology<W: WindingNumber> {
     /// For each output segment, the input segment that it came from. Will probably become
     /// private at some point (TODO)
     pub orig_seg: OutputSegVec<SegIdx>,
-    /// For each output segment, the curve segments running along it, including any merged into it.
+    /// For each output segment, the input segments running along it, including any merged into it.
     #[cfg_attr(test, serde(skip))]
-    curves_along: OutputSegVec<SmallVec<[SegIdx; 1]>>,
+    inputs_along: OutputSegVec<SmallVec<[SegIdx; 1]>>,
     // TODO: probably don't have this owned
     /// The collection of segments used to build this topology. Will probably become private
     /// at some point (TODO)
@@ -608,7 +608,7 @@ impl<W: WindingNumber> Topology<W> {
             scan_east: OutputSegVec::with_capacity(segments.len()),
             scan_after: Vec::new(),
             orig_seg: OutputSegVec::with_capacity(segments.len()),
-            curves_along: OutputSegVec::with_capacity(segments.len()),
+            inputs_along: OutputSegVec::with_capacity(segments.len()),
             positively_oriented: OutputSegVec::with_capacity(segments.len()),
             segments: Segments::default(),
         };
@@ -778,12 +778,7 @@ impl<W: WindingNumber> Topology<W> {
         self.scan_west.inner.push(None);
         self.scan_east.inner.push(None);
         self.orig_seg.inner.push(idx);
-        let along = if self.curve[idx] {
-            smallvec![idx]
-        } else {
-            SmallVec::new()
-        };
-        self.curves_along.inner.push(along);
+        self.inputs_along.inner.push(smallvec![idx]);
         self.positively_oriented.inner.push(positively_oriented);
         out_idx
     }
@@ -993,12 +988,14 @@ impl<W: WindingNumber> Topology<W> {
                 self.delete(idx);
                 self.winding[cw_nbr.idx].counter_clockwise =
                     self.winding[idx].counter_clockwise.clone();
-                let curves = std::mem::take(&mut self.curves_along[idx]);
-                self.curves_along[cw_nbr.idx].extend(curves);
+                let inputs = std::mem::take(&mut self.inputs_along[idx]);
+                self.inputs_along[cw_nbr.idx].extend(inputs);
 
                 // A curve still divides regions where the windings on its two sides agree.
-                if self.winding[cw_nbr.idx].is_trivial() && self.curves_along[cw_nbr.idx].is_empty()
-                {
+                let curve_along = self.inputs_along[cw_nbr.idx]
+                    .iter()
+                    .any(|&seg| self.curve[seg]);
+                if self.winding[cw_nbr.idx].is_trivial() && !curve_along {
                     self.delete(cw_nbr.idx);
                 }
             }
@@ -1008,7 +1005,61 @@ impl<W: WindingNumber> Topology<W> {
     /// The tags of the curves running along an output segment, as given to
     /// [`Topology::from_paths_and_curves`], once for each curve segment merged into it.
     pub fn curves_along(&self, idx: OutputSegIdx) -> impl Iterator<Item = W::Tag> + '_ {
-        self.curves_along[idx].iter().map(|&seg| self.tag[seg])
+        self.inputs_along[idx]
+            .iter()
+            .filter(|&&seg| self.curve[seg])
+            .map(|&seg| self.tag[seg])
+    }
+
+    /// The stretch of each input segment running along an output segment, including those merged
+    /// into it, so each path's own course through the output can be followed exactly.
+    pub fn input_spans(&self, idx: OutputSegIdx) -> impl Iterator<Item = InputSpan<W::Tag>> + '_ {
+        let (start, end) = (
+            *self.point(idx.first_half()),
+            *self.point(idx.second_half()),
+        );
+        self.inputs_along[idx].iter().map(move |&seg| {
+            // The monotonic piece runs in sweep order, and spans part of its input segment
+            let piece = &self.segments[seg];
+            let parameter_on_piece = |point: Point| {
+                if piece.is_horizontal() {
+                    let (left, right) = (piece.start().x, piece.end().x);
+                    ((point.x - left) / (right - left)).clamp(0.0, 1.0)
+                } else {
+                    let cubic = piece.to_kurbo_cubic();
+                    solve_t_for_y(cubic, point.y.clamp(cubic.p0.y, cubic.p3.y))
+                }
+            };
+            let (from, to) = self.segments.split_from_predecessor[seg];
+            let parameter = |point: Point| {
+                let along = parameter_on_piece(point);
+                if self.segments.positively_oriented(seg) {
+                    from + along * (to - from)
+                } else {
+                    to - along * (to - from)
+                }
+            };
+
+            InputSpan {
+                tag: self.tag[seg],
+                curve: self.curve[seg],
+                segment: self.segments.input_index[seg],
+                swept: self.segments.input_segs[seg],
+                start: parameter(start),
+                end: parameter(end),
+            }
+        })
+    }
+
+    /// How many output segments meet at the point `half` is at.
+    pub fn degree(&self, half: HalfOutputSegIdx) -> usize {
+        let mut degree = 1;
+        let mut neighbor = self.point_neighbors[half].clockwise;
+        while neighbor != half {
+            degree += 1;
+            neighbor = self.point_neighbors[neighbor].clockwise;
+        }
+        degree
     }
 
     /// The nearest segment west of `idx` not merged away, walking past merged ones in `live_west`
@@ -2627,6 +2678,23 @@ impl Contours {
     }
 }
 
+/// The stretch of an input segment running along an output segment, from [`Topology::input_spans`].
+#[derive(Clone, Copy, Debug)]
+pub struct InputSpan<Tag> {
+    /// The tag of the path or curve the input segment belongs to.
+    pub tag: Tag,
+    /// Whether it belongs to a curve given to [`Topology::from_paths_and_curves`] rather than a closed path.
+    pub curve: bool,
+    /// The input segment's index among those of its path, as [`BezPath::segments`] counts them.
+    pub segment: usize,
+    /// The input segment as swept, which is a line for a curve straight enough to be swept as one.
+    pub swept: kurbo::PathSeg,
+    /// The parameter along `swept` where the output segment starts (at its first half's point).
+    pub start: f64,
+    /// The parameter along `swept` where the output segment ends (at its second half's point).
+    pub end: f64,
+}
+
 /// A run of output segments from [`Topology::segment_chains`].
 #[derive(Clone, Debug)]
 pub struct SegmentChain {
@@ -3267,6 +3335,84 @@ mod tests {
         assert_eq!(segments.len(), 1);
         assert_eq!(top.curves_along(segments[0]).count(), 2);
         assert_eq!(top.faces().count(), 1, "no zero-area face between them");
+    }
+
+    #[test]
+    fn input_spans_follow_each_input_along_merged_segments() {
+        let square = BezPath::from_svg("M0 0 H10 V10 H0 Z").unwrap();
+        let cutter = BezPath::from_svg("M0 10 L10 0 H0").unwrap();
+        let top = Topology::<super::BinaryWindingNumber>::from_paths_and_curves(
+            [(&square, OneOfTwo::A)],
+            [(&cutter, OneOfTwo::B)],
+            1e-6,
+        )
+        .unwrap();
+
+        // The square's bottom edge and the cutter's last segment coincide, running opposite ways
+        let bottom = top
+            .segment_indices()
+            .find(|&idx| {
+                let (start, end) = (top.point(idx.first_half()), top.point(idx.second_half()));
+                start.y == 0.0 && end.y == 0.0
+            })
+            .unwrap();
+        let point_at =
+            |span: &super::InputSpan<OneOfTwo>, t: f64| kurbo::ParamCurve::eval(&span.swept, t);
+        let mut spans: Vec<_> = top.input_spans(bottom).collect();
+        spans.sort_by_key(|span| span.curve);
+        assert_eq!(spans.len(), 2);
+        let (square_span, cutter_span) = (spans[0], spans[1]);
+        assert!(!square_span.curve && cutter_span.curve);
+        assert_eq!((square_span.segment, cutter_span.segment), (0, 1));
+
+        let first = top.point(bottom.first_half()).to_kurbo();
+        let second = top.point(bottom.second_half()).to_kurbo();
+        for span in [square_span, cutter_span] {
+            assert!((point_at(&span, span.start) - first).hypot() < 1e-9);
+            assert!((point_at(&span, span.end) - second).hypot() < 1e-9);
+        }
+        assert_ne!(
+            square_span.start < square_span.end,
+            cutter_span.start < cutter_span.end,
+            "they run opposite ways"
+        );
+    }
+
+    #[test]
+    fn input_spans_give_parameters_on_the_whole_input_segment() {
+        // The arc is split into monotonic halves at its top, each a span of part of its one segment
+        let arc = BezPath::from_svg("M0 10 C0 -3.33 10 -3.33 10 10").unwrap();
+        let top = Topology::<i32>::from_paths_and_curves([], [(&arc, ())], 1e-6).unwrap();
+        let mut ranges: Vec<_> = top
+            .segment_indices()
+            .flat_map(|idx| top.input_spans(idx))
+            .map(|span| (span.start.min(span.end), span.start.max(span.end)))
+            .collect();
+        ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(ranges.len(), 2);
+        assert!(ranges[0].0.abs() < 1e-9 && (ranges[1].1 - 1.0).abs() < 1e-9);
+        assert!((ranges[0].1 - ranges[1].0).abs() < 1e-9 && (ranges[0].1 - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn degree_counts_the_segments_meeting_at_a_point() {
+        let cross = BezPath::from_svg("M0 0 L10 10 M10 0 L0 10").unwrap();
+        let top = Topology::<i32>::from_paths_and_curves([], [(&cross, ())], 1e-6).unwrap();
+        let degrees: Vec<usize> = top
+            .segment_indices()
+            .flat_map(|idx| [idx.first_half(), idx.second_half()])
+            .map(|half| top.degree(half))
+            .collect();
+        assert_eq!(
+            degrees.iter().filter(|&&degree| degree == 4).count(),
+            4,
+            "four halves at the crossing"
+        );
+        assert_eq!(
+            degrees.iter().filter(|&&degree| degree == 1).count(),
+            4,
+            "one at each end"
+        );
     }
 
     #[test]
