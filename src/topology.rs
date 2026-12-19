@@ -1077,11 +1077,12 @@ impl<W: WindingNumber> Topology<W> {
         let mut ret = BezPath::default();
         let mut unfinished: Option<f64> = None;
 
-        // Find a segment that can't be merged into the previous one.
+        // Find a segment that can't be merged into the previous one. A loop of pieces that could all
+        // merge (the halves of one curve wiggling within the tolerance) starts anywhere.
         let start_idx = segs
             .iter()
             .position(|s| self.can_merge(s.other_half(), positions).is_none())
-            .unwrap();
+            .unwrap_or(0);
         ret.move_to(self.point(segs[start_idx].other_half()).to_kurbo());
         for seg in segs[start_idx..].iter().chain(&segs[..start_idx]) {
             let path = &positions[seg.idx];
