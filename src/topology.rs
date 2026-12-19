@@ -896,7 +896,13 @@ impl<W: WindingNumber> Topology<W> {
                 // b and c aren't. Then merging a and d would be bad -- even if they're clockwise
                 // neighbors by going around the way that avoids b and c -- because it would mess up
                 // the winding numbers of b and c.
-                if y0 != y1 && self.scan_west[idx] != Some(cw_nbr.idx) {
+
+                // Skip west neighbors already merged away, so three or more coincident segments all merge.
+                let mut west = self.scan_west[idx];
+                while let Some(west_idx) = west.filter(|&west_idx| self.deleted[west_idx]) {
+                    west = self.scan_west[west_idx];
+                }
+                if y0 != y1 && west != Some(cw_nbr.idx) {
                     continue;
                 }
                 if y0 != y1 {
@@ -1075,7 +1081,8 @@ impl<W: WindingNumber> Topology<W> {
         positions: &OutputSegVec<PositionedOutputSeg>,
     ) -> BezPath {
         let mut ret = BezPath::default();
-        let mut unfinished: Option<f64> = None;
+        // Where a merge can resume along the input segment the previous output segment came from.
+        let mut unfinished: Option<(f64, kurbo::PathSeg)> = None;
 
         // Find a segment that can't be merged into the previous one. A loop of pieces that could all
         // merge (the halves of one curve wiggling within the tolerance) starts anywhere.
@@ -1098,11 +1105,14 @@ impl<W: WindingNumber> Topology<W> {
             // skip(1) leaves off the initial MoveTo, which is unnecessary
             // because this path starts where the last one ended.
             let mut elems = oriented_path.iter().skip(1);
-            if let (Some(our_t), Some(unfinished_t)) =
-                (self.can_merge(seg.other_half(), positions), unfinished)
+            // Only pieces of one input segment rejoin, since after coincident segments merge,
+            // the pieces on either side of a point can come from different (even reversed) inputs.
+            let input = self.segments.input_segs[self.orig_seg[seg.idx]];
+            let resumable = unfinished.filter(|(_, unfinished_input)| *unfinished_input == input);
+            if let (Some(our_t), Some((unfinished_t, _))) =
+                (self.can_merge(seg.other_half(), positions), resumable)
             {
                 // Reconstruct part of the input curve
-                let input = self.segments.input_segs[self.orig_seg[seg.idx]];
                 let sub_input = if our_t > unfinished_t {
                     input.subsegment(unfinished_t..our_t)
                 } else {
@@ -1128,7 +1138,7 @@ impl<W: WindingNumber> Topology<W> {
                     unfinished = None;
                 }
             } else if let Some(t) = self.can_merge(*seg, positions) {
-                unfinished = Some(t);
+                unfinished = Some((t, input));
             } else {
                 unfinished = None;
             }
@@ -2259,7 +2269,7 @@ impl std::ops::Index<ContourIdx> for Contours {
 
 #[cfg(test)]
 mod tests {
-    use kurbo::BezPath;
+    use kurbo::{BezPath, Shape as _};
     use proptest::prelude::*;
 
     use crate::{
@@ -2553,6 +2563,35 @@ mod tests {
             ],
         ];
         let _top = Topology::from_polylines_binary(polys, EMPTY, 0.1);
+    }
+
+    #[test]
+    fn three_coincident_squares_merge() {
+        let square = kurbo::Rect::new(0.0, 0.0, 100.0, 100.0).to_path(0.1);
+        let squares = [&square, &square, &square];
+        let top = Topology::<i32>::from_paths(squares.into_iter().map(|s| (s, ())), 1e-5).unwrap();
+        assert_eq!(top.segment_indices().count(), 4);
+    }
+
+    #[test]
+    fn coincident_pieces_of_different_inputs_dont_rejoin() {
+        // Two copies of a shape and a third running back along one of its curves. Rejoining
+        // pieces of different copies after the three merge would cut a chord across the curve.
+        let shape = BezPath::from_svg("M107.82306775,180.32377741 C232.54816626000002,277.42353672 211.26522034,285.62160757 189.67163704,286.5894856 C161.34987482,287.85893732 135.57623159,276.55249789 119.64662506,255.87075679 Z").unwrap();
+        let mut copies = shape.clone();
+        copies.extend(shape.iter());
+        let neighbor = BezPath::from_svg("M130.54740164,128.48704197 L119.64662506,255.87075679 C135.57623159,276.55249789 161.34987482,287.85893732 189.67163704,286.5894856 Z").unwrap();
+
+        let top = Topology::from_paths_binary(&copies, &neighbor, 1e-5).unwrap();
+        let area = |inside: fn(&super::BinaryWindingNumber) -> bool| -> f64 {
+            top.contours(inside)
+                .contours()
+                .map(|c| c.path.area())
+                .sum::<f64>()
+                .abs()
+        };
+        assert!((area(|w| w.shape_a != 0) - shape.area().abs()).abs() < 1e-3);
+        assert!((area(|w| w.shape_b != 0) - neighbor.area().abs()).abs() < 1e-3);
     }
 
     #[test]
