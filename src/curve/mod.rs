@@ -354,7 +354,12 @@ impl CurveOrder {
     ///
     /// Panics if our comparison range ends at or before `y`.
     pub fn entry_at(&self, y: f64) -> (f64, f64, Order) {
-        self.iter().find(|(_start, end, _order)| *end > y).unwrap()
+        self.entry_after(y).unwrap()
+    }
+
+    /// Returns the first order entry ending after `y`, if our comparison range goes past `y`.
+    pub fn entry_after(&self, y: f64) -> Option<(f64, f64, Order)> {
+        self.iter().find(|(_start, end, _order)| *end > y)
     }
 
     /// What's the next definite (`Left` or `Right`) ordering after `y`?

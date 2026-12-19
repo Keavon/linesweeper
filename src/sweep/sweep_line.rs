@@ -753,7 +753,13 @@ impl<'segs> Sweeper<'segs> {
                 }
 
                 let seg_j_idx = seg_j_entry.seg;
-                let (_, y1, left_j_order) = self.compare_segments(left, seg_j_idx).entry_at(self.y);
+                // A segment whose comparison with `left` ends here is leaving the sweep line,
+                // so like one that will really exit, it doesn't need pushing along.
+                let Some((_, y1, left_j_order)) =
+                    self.compare_segments(left, seg_j_idx).entry_after(self.y)
+                else {
+                    continue;
+                };
                 if left_j_order == Order::Left {
                     // Because the order isn't transitive, it's possible that
                     // we've been asked to push `seg_j` to the right of `right`,
@@ -762,9 +768,8 @@ impl<'segs> Sweeper<'segs> {
                     // a bad ordering between `left` and `right`, because that
                     // would imply an ordering cycle
                     // (`left` < `seg_j` < `right` < `left`).
-                    let (_, y2, j_right_order) =
-                        self.compare_segments(seg_j_idx, right).entry_at(self.y);
-                    if j_right_order == Order::Left {
+                    let next = self.compare_segments(seg_j_idx, right).entry_after(self.y);
+                    if let Some((_, y2, Order::Left)) = next {
                         self.events.push(IntersectionEvent {
                             y: y1.min(y2),
                             left,
