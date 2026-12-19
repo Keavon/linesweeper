@@ -1453,16 +1453,16 @@ impl<W: WindingNumber> Topology<W> {
         }
     }
 
-    /// Returns the open paths that the chosen output segments chain into, each continuing through
-    /// every point where it meets exactly one other chosen segment and ending where it meets none or
-    /// several. Chosen segments that close into a loop come back as a path ending where it starts.
+    /// Returns the chains the chosen output segments make, each continuing through every point where
+    /// it meets exactly one other chosen segment and ending where it meets none or several. Chosen
+    /// segments that close into a loop come back as a closed path.
     ///
     /// The output segments are placed by `positions`, from [`Topology::compute_positions`] or [`Faces::positions`].
     pub fn segment_chains(
         &self,
         positions: &OutputSegVec<PositionedOutputSeg>,
         chosen: impl Fn(OutputSegIdx) -> bool,
-    ) -> Vec<BezPath> {
+    ) -> Vec<SegmentChain> {
         let segments: Vec<OutputSegIdx> =
             self.segment_indices().filter(|&idx| chosen(idx)).collect();
         let mut is_chosen = OutputSegVec::<bool>::with_size(self.winding.inner.len());
@@ -1510,7 +1510,10 @@ impl<W: WindingNumber> Topology<W> {
                             _ => break,
                         }
                     }
-                    chains.push(self.segs_to_path_with(&segs, positions, loops));
+                    chains.push(SegmentChain {
+                        path: self.segs_to_path_with(&segs, positions, loops),
+                        segments: segs.iter().map(|half| half.idx).collect(),
+                    });
                 }
             }
         }
@@ -2562,6 +2565,15 @@ impl Contours {
     }
 }
 
+/// A run of output segments from [`Topology::segment_chains`].
+#[derive(Clone, Debug)]
+pub struct SegmentChain {
+    /// The chain as a path, following its input curves.
+    pub path: BezPath,
+    /// The output segments along the chain, in order.
+    pub segments: Vec<OutputSegIdx>,
+}
+
 /// The faces of a [`Topology`]: the connected regions its output segments divide the plane
 /// into, numbered densely with the unbounded region as face [`Faces::UNBOUNDED`].
 ///
@@ -3058,7 +3070,11 @@ mod tests {
         let faces = top.faces();
         assert_eq!(faces.count(), 3);
 
-        let chains = top.segment_chains(faces.positions(), |idx| top.curves_along(idx).count() > 0);
+        let chains: Vec<BezPath> = top
+            .segment_chains(faces.positions(), |idx| top.curves_along(idx).count() > 0)
+            .into_iter()
+            .map(|chain| chain.path)
+            .collect();
         assert_eq!(chains.len(), 1);
         let points: Vec<_> = chains[0]
             .segments()
@@ -3084,7 +3100,11 @@ mod tests {
         arc.move_to((-50.0, 50.0));
         arc.curve_to((0.0, -20.0), (100.0, -20.0), (150.0, 50.0));
         let top = Topology::<i32>::from_paths_and_curves([], [(&arc, ())], 1e-6).unwrap();
-        let chains = top.segment_chains(&top.compute_positions(), |_| true);
+        let chains: Vec<BezPath> = top
+            .segment_chains(&top.compute_positions(), |_| true)
+            .into_iter()
+            .map(|chain| chain.path)
+            .collect();
         assert_eq!(chains.len(), 1);
         let chain = if chains[0].elements()[0] == arc.elements()[0] {
             chains[0].clone()
