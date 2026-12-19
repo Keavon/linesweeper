@@ -257,6 +257,7 @@ impl PositionedOutputSeg {
         }
     }
 
+    /// Creates an output segment that is exactly the line.
     pub fn from_line(ell: impl Into<kurbo::Line>) -> Self {
         let mut path = BezPath::with_capacity(2);
         let ell = ell.into();

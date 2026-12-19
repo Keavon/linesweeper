@@ -11,6 +11,7 @@ mod geom;
 mod num;
 pub mod order;
 mod position;
+pub use position::PositionedOutputSeg;
 mod segments;
 pub mod sweep;
 pub mod topology;

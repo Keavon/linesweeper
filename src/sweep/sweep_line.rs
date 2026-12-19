@@ -753,8 +753,8 @@ impl<'segs> Sweeper<'segs> {
                 }
 
                 let seg_j_idx = seg_j_entry.seg;
-                // A segment whose comparison with `left` ends here is leaving the sweep line,
-                // so like one that will really exit, it doesn't need pushing along.
+                // With no part of the comparison with `left` left past this sweep line, there's
+                // no order between them to restore.
                 let Some((_, y1, left_j_order)) =
                     self.compare_segments(left, seg_j_idx).entry_after(self.y)
                 else {

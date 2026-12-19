@@ -927,23 +927,25 @@ impl<W: WindingNumber> Topology<W> {
 
     /// After generating the topology, there's a good chance we end up with
     /// coincident output segments. This method removes coincident segments. If
-    /// a collection of coincident segments has a net winding number of zero,
-    /// this method just removes them all. Otherwise, they are replaced by a
-    /// single segment.
+    /// a collection of coincident segments has a net winding number of zero and
+    /// no curve runs along it, this method just removes them all. Otherwise,
+    /// they are replaced by a single segment.
     ///
     /// In principle, we could do this as we build the topology. The thing that
     /// makes it a little bit tricky is that (except for horizontal segments)
     /// we don't know whether two segments are coincident until we've processed
     /// their second endpoint.
     fn merge_coincident(&mut self) {
+        let mut live_west = self.scan_west.clone();
         for idx in 0..self.winding.inner.len() {
             let idx = OutputSegIdx(idx);
             if self.deleted[idx] {
                 continue;
             }
             let cw_nbr = self.point_neighbors[idx.first_half()].clockwise;
-            // At a curve's open end, a segment is its own only neighbor.
-            if cw_nbr.idx == idx {
+            // A segment only merges into an earlier one: never itself, as at a curve's open end, and
+            // never a later horizontal one reached by wrapping around the point they both start at.
+            if cw_nbr.idx >= idx {
                 continue;
             }
             if self.point_idx[idx.second_half()] == self.point_idx[cw_nbr.other_half()] {
@@ -962,10 +964,7 @@ impl<W: WindingNumber> Topology<W> {
                 // the winding numbers of b and c.
 
                 // Skip west neighbors already merged away, so three or more coincident segments all merge.
-                let mut west = self.scan_west[idx];
-                while let Some(west_idx) = west.filter(|&west_idx| self.deleted[west_idx]) {
-                    west = self.scan_west[west_idx];
-                }
+                let west = self.live_west_of(idx, &mut live_west);
                 if y0 != y1 && west != Some(cw_nbr.idx) {
                     continue;
                 }
@@ -1005,6 +1004,31 @@ impl<W: WindingNumber> Topology<W> {
     /// [`Topology::from_paths_and_curves`], once for each curve segment merged into it.
     pub fn curves_along(&self, idx: OutputSegIdx) -> impl Iterator<Item = W::Tag> + '_ {
         self.curves_along[idx].iter().map(|&seg| self.tag[seg])
+    }
+
+    /// The nearest segment west of `idx` not merged away, walking past merged ones in `live_west`
+    /// (a copy of `scan_west`) and pointing them at the result, so later walks skip them at once.
+    fn live_west_of(
+        &self,
+        idx: OutputSegIdx,
+        live_west: &mut OutputSegVec<Option<OutputSegIdx>>,
+    ) -> Option<OutputSegIdx> {
+        let mut passed = SmallVec::<[OutputSegIdx; 8]>::new();
+        let mut west = live_west[idx];
+        while let Some(west_idx) = west.filter(|&west_idx| self.deleted[west_idx]) {
+            passed.push(west_idx);
+            west = live_west[west_idx];
+        }
+        for merged in passed {
+            live_west[merged] = west;
+        }
+        live_west[idx] = west;
+        west
+    }
+
+    /// Whether traveling along the output segment to `half` follows the direction its input path runs.
+    pub fn follows_input(&self, half: HalfOutputSegIdx) -> bool {
+        self.positively_oriented[half.idx] != half.is_first_half()
     }
 
     /// Iterates over indices of all output segments.
@@ -1157,6 +1181,19 @@ impl<W: WindingNumber> Topology<W> {
         self.segs_to_path_with(segs, positions, true)
     }
 
+    /// Where a loop of segments, each the ending half of its segment, starts as a path: at a segment
+    /// that can't be merged into the previous one. A loop of pieces that could all merge (the halves
+    /// of one curve wiggling within the tolerance) starts anywhere.
+    fn loop_start(
+        &self,
+        segs: &[HalfOutputSegIdx],
+        positions: &OutputSegVec<PositionedOutputSeg>,
+    ) -> usize {
+        segs.iter()
+            .position(|s| self.can_merge(s.other_half(), positions).is_none())
+            .unwrap_or(0)
+    }
+
     /// Like [`Topology::segs_to_path`], but the segments only form a closed path if `closed`.
     fn segs_to_path_with(
         &self,
@@ -1171,9 +1208,7 @@ impl<W: WindingNumber> Topology<W> {
         // Find a segment that can't be merged into the previous one. A loop of pieces that could all
         // merge (the halves of one curve wiggling within the tolerance) starts anywhere.
         let start_idx = if closed {
-            segs.iter()
-                .position(|s| self.can_merge(s.other_half(), positions).is_none())
-                .unwrap_or(0)
+            self.loop_start(segs, positions)
         } else {
             0
         };
@@ -1406,6 +1441,7 @@ impl<W: WindingNumber> Topology<W> {
         let side = |idx: OutputSegIdx, clockwise: bool| 2 * idx.0 + usize::from(!clockwise);
         let unbounded_side = 2 * segment_count;
         let mut sets = DisjointSets::new(unbounded_side + 1);
+        let mut live_west = self.scan_west.clone();
 
         for idx in self.segment_indices() {
             // Going clockwise around a point, the region clockwise of each half-segment is
@@ -1421,10 +1457,7 @@ impl<W: WindingNumber> Topology<W> {
             // Just south of where a segment starts, the region on its clockwise side is the
             // region on the counter-clockwise (east) side of the segment to its west, or the
             // unbounded region if there's none. This joins a face's holes to its outline.
-            let mut west = self.scan_west[idx];
-            while let Some(west_idx) = west.filter(|&west_idx| self.deleted[west_idx]) {
-                west = self.scan_west[west_idx];
-            }
+            let west = self.live_west_of(idx, &mut live_west);
             let west_side = west.map_or(unbounded_side, |west_idx| side(west_idx, false));
             sets.union(side(idx, true), west_side);
         }
@@ -1467,25 +1500,40 @@ impl<W: WindingNumber> Topology<W> {
         positions: &OutputSegVec<PositionedOutputSeg>,
         chosen: impl Fn(OutputSegIdx) -> bool,
     ) -> Vec<SegmentChain> {
-        let segments: Vec<OutputSegIdx> =
-            self.segment_indices().filter(|&idx| chosen(idx)).collect();
-        let mut is_chosen = OutputSegVec::<bool>::with_size(self.winding.inner.len());
+        self.segment_chains_by(positions, |idx| chosen(idx).then_some(()))
+    }
+
+    /// Like [`Topology::segment_chains`], choosing the segments `key` gives a key, and continuing a
+    /// chain through a point only between two segments with the same key, as for keeping the chains
+    /// of separate paths apart where they meet end to end.
+    pub fn segment_chains_by<K: PartialEq>(
+        &self,
+        positions: &OutputSegVec<PositionedOutputSeg>,
+        key: impl Fn(OutputSegIdx) -> Option<K>,
+    ) -> Vec<SegmentChain> {
+        let mut keys = Vec::new();
+        let mut key_of = OutputSegVec::<Option<usize>>::with_size(self.winding.inner.len());
         let mut degree = vec![0_usize; self.points.inner.len()];
-        for &idx in &segments {
-            is_chosen[idx] = true;
+        for idx in self.segment_indices() {
+            let Some(key) = key(idx) else { continue };
+            key_of[idx] = Some(keys.len());
+            keys.push((idx, key));
             degree[self.point_idx[idx.first_half()].0] += 1;
             degree[self.point_idx[idx.second_half()].0] += 1;
         }
 
-        // The other chosen half-segment leaving the point where `half` arrives, if that point joins exactly two
+        // The other chosen half-segment leaving the point where `half` arrives, if that point joins
+        // exactly two and they share a key
         let continuation = |half: HalfOutputSegIdx| -> Option<HalfOutputSegIdx> {
             if degree[self.point_idx[half].0] != 2 {
                 return None;
             }
             let mut neighbor = self.point_neighbors[half].clockwise;
             while neighbor != half {
-                if is_chosen[neighbor.idx] {
-                    return Some(neighbor);
+                if let Some(neighbor_key) = key_of[neighbor.idx] {
+                    let same =
+                        key_of[half.idx].is_some_and(|own| keys[own].1 == keys[neighbor_key].1);
+                    return same.then_some(neighbor);
                 }
                 neighbor = self.point_neighbors[neighbor].clockwise;
             }
@@ -1496,7 +1544,7 @@ impl<W: WindingNumber> Topology<W> {
         let mut chains = Vec::new();
         // Chains starting at an end come first, so only loops remain for the second pass
         for loops in [false, true] {
-            for &idx in &segments {
+            for &(idx, _) in &keys {
                 for start in [idx.first_half(), idx.second_half()] {
                     if walked[idx] || (!loops && continuation(start).is_some()) {
                         continue;
@@ -1514,9 +1562,14 @@ impl<W: WindingNumber> Topology<W> {
                             _ => break,
                         }
                     }
+                    // A loop's path starts where its pieces can't rejoin, so its segments do too
+                    if loops {
+                        let start = self.loop_start(&segs, positions);
+                        segs.rotate_left(start);
+                    }
                     chains.push(SegmentChain {
                         path: self.segs_to_path_with(&segs, positions, loops),
-                        segments: segs.iter().map(|half| half.idx).collect(),
+                        segments: segs,
                     });
                 }
             }
@@ -1528,8 +1581,8 @@ impl<W: WindingNumber> Topology<W> {
     /// Returns the outlines of regions made of faces from [`Topology::faces`], indexed by
     /// region, where `region` gives the region each face belongs to, if any.
     ///
-    /// Each outline is a list of closed loops walked with the region on their right, so
-    /// filling them together by the non-zero rule gives exactly the region. All the regions
+    /// Each outline is a list of closed loops walked with the region on their right, so for a region
+    /// of bounded faces, filling them together by the non-zero rule gives exactly the region. All the regions
     /// are walked in one pass, taking time linear in the size of the topology.
     pub fn region_outlines(
         &self,
@@ -2574,8 +2627,8 @@ impl Contours {
 pub struct SegmentChain {
     /// The chain as a path, following its input curves.
     pub path: BezPath,
-    /// The output segments along the chain, in order.
-    pub segments: Vec<OutputSegIdx>,
+    /// The half where each output segment along the chain ends, in order along the path.
+    pub segments: Vec<HalfOutputSegIdx>,
 }
 
 /// The faces of a [`Topology`]: the connected regions its output segments divide the plane
@@ -3135,6 +3188,116 @@ mod tests {
         let mut tags: Vec<_> = top.curves_along(segments[0]).collect();
         tags.sort_by_key(|&tag| tag == OneOfTwo::B);
         assert_eq!(tags, [OneOfTwo::A, OneOfTwo::B]);
+    }
+
+    #[test]
+    fn every_segment_winds_like_the_faces_beside_it() {
+        // A closed path retracing a horizontal stretch, with a curve along part of it, merges
+        // three coincident horizontal pieces where they all start.
+        let closed = BezPath::from_svg("M0 0 H10 V10 H20 V0 Z").unwrap();
+        let curve = BezPath::from_svg("M0 0 H5 V5").unwrap();
+        let top =
+            Topology::<i32>::from_paths_and_curves([(&closed, ())], [(&curve, ())], 1e-6).unwrap();
+        let faces = top.faces();
+        for idx in top.segment_indices() {
+            let half = idx.first_half();
+            assert_eq!(
+                top.winding_clockwise(half),
+                faces.winding(faces.clockwise(half))
+            );
+            assert_eq!(
+                top.winding_counter_clockwise(half),
+                faces.winding(faces.counter_clockwise(half))
+            );
+        }
+    }
+
+    #[test]
+    fn a_straight_cubic_and_its_reverse_coincide() {
+        // The squared chord is 13, which rounds when taken as a length and squared again
+        let forward = BezPath::from_svg("M0 0 C1 1.5 2 3 2 3").unwrap();
+        let reversed = BezPath::from_svg("M2 3 C2 3 1 1.5 0 0").unwrap();
+        let top = Topology::<i32>::from_paths_and_curves(
+            [],
+            [(&forward, ()), (&reversed, ()), (&forward, ())],
+            1e-6,
+        )
+        .unwrap();
+        let segments: Vec<_> = top.segment_indices().collect();
+        assert_eq!(segments.len(), 1);
+        assert_eq!(top.curves_along(segments[0]).count(), 3);
+        assert_eq!(top.faces().count(), 1, "no zero-area faces between them");
+    }
+
+    #[test]
+    fn a_straight_cubic_with_handles_out_of_order_coincides_with_a_line() {
+        // Its handles cross over but stay within the chord, so it never doubles back
+        let line = BezPath::from_svg("M0 0 L0 12").unwrap();
+        let cubic = BezPath::from_svg("M0 0 C0 8 0 4 0 12").unwrap();
+        let top =
+            Topology::<i32>::from_paths_and_curves([], [(&line, ()), (&cubic, ())], 1e-6).unwrap();
+        assert_eq!(top.segment_indices().count(), 1);
+        assert_eq!(top.faces().count(), 1, "no zero-area face between them");
+    }
+
+    #[test]
+    fn a_long_shallow_bend_stays_a_curve() {
+        // The bend is 4e-10 of the chord, small next to the chord but far wider than the tolerance
+        let sliver = BezPath::from_svg("M0 0 Q0.08 50000000 0 100000000 Z").unwrap();
+        let top = Topology::<i32>::from_paths([(&sliver, ())], 1e-5).unwrap();
+        assert_eq!(top.faces().count(), 2, "the region it bounds stays");
+    }
+
+    #[test]
+    fn a_straight_cubic_and_a_line_along_it_coincide() {
+        let line = BezPath::from_svg("M0 0 L0 12").unwrap();
+        let cubic = BezPath::from_svg("M0 0 C0 1 0 11 0 12").unwrap();
+        let top = Topology::<super::BinaryWindingNumber>::from_paths_and_curves(
+            [],
+            [(&line, OneOfTwo::A), (&cubic, OneOfTwo::B)],
+            1e-6,
+        )
+        .unwrap();
+        let segments: Vec<_> = top.segment_indices().collect();
+        assert_eq!(segments.len(), 1);
+        assert_eq!(top.curves_along(segments[0]).count(), 2);
+        assert_eq!(top.faces().count(), 1, "no zero-area face between them");
+    }
+
+    #[test]
+    fn a_loop_chain_lists_its_segments_from_where_its_path_starts() {
+        let lens = BezPath::from_svg("M0 2 Q2 -2 4 2 Z").unwrap();
+        let top = Topology::<i32>::from_paths_and_curves([], [(&lens, ())], 1e-6).unwrap();
+        let chains = top.segment_chains(&top.compute_positions(), |_| true);
+        assert_eq!(chains.len(), 1);
+        let first = top.point(chains[0].segments[0].other_half()).to_kurbo();
+        assert_eq!(chains[0].path.elements()[0], kurbo::PathEl::MoveTo(first));
+    }
+
+    #[test]
+    fn chains_with_different_keys_stay_apart_where_they_meet() {
+        let first = polyline(&[(0.0, 0.0), (10.0, 0.0)]);
+        let second = polyline(&[(10.0, 0.0), (10.0, 10.0)]);
+        let top = Topology::<super::BinaryWindingNumber>::from_paths_and_curves(
+            [],
+            [(&first, OneOfTwo::A), (&second, OneOfTwo::B)],
+            1e-6,
+        )
+        .unwrap();
+        let positions = top.compute_positions();
+        assert_eq!(
+            top.segment_chains(&positions, |_| true).len(),
+            1,
+            "one chain where keys don't matter"
+        );
+        let by_curve = top.segment_chains_by(&positions, |idx| top.curves_along(idx).next());
+        assert_eq!(by_curve.len(), 2);
+        assert!(
+            by_curve
+                .iter()
+                .all(|chain| chain.segments.iter().all(|&half| top.follows_input(half))),
+            "each runs the way its path does"
+        );
     }
 
     #[test]
