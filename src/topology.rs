@@ -1378,6 +1378,16 @@ impl<W: WindingNumber> Topology<W> {
     /// `|w| w.shape_a != 0 && w.shape_b != 0`.
     pub fn contours(&self, inside: impl Fn(&W) -> bool) -> Contours {
 	let positions = self.compute_positions();
+        self.contours_for_positions(inside, &positions)
+    }
+
+    /// Like [`Topology::contours`], with the output segments placed by [`Topology::compute_positions`]
+    /// beforehand, so they can be placed once for several queries.
+    pub fn contours_with_positions(
+        &self,
+        inside: impl Fn(&W) -> bool,
+        positions: &OutputSegVec<PositionedOutputSeg>,
+    ) -> Contours {
         self.contours_for_positions(inside, positions)
     }
 
@@ -1446,9 +1456,11 @@ impl<W: WindingNumber> Topology<W> {
     /// Returns the open paths that the chosen output segments chain into, each continuing through
     /// every point where it meets exactly one other chosen segment and ending where it meets none or
     /// several. Chosen segments that close into a loop come back as a path ending where it starts.
+    ///
+    /// The output segments are placed by `positions`, from [`Topology::compute_positions`] or [`Faces::positions`].
     pub fn segment_chains(
         &self,
-        faces: &Faces<W>,
+        positions: &OutputSegVec<PositionedOutputSeg>,
         chosen: impl Fn(OutputSegIdx) -> bool,
     ) -> Vec<BezPath> {
         let segments: Vec<OutputSegIdx> =
@@ -1498,7 +1510,7 @@ impl<W: WindingNumber> Topology<W> {
                             _ => break,
                         }
                     }
-                    chains.push(self.segs_to_path_with(&segs, &faces.positions, loops));
+                    chains.push(self.segs_to_path_with(&segs, positions, loops));
                 }
             }
         }
@@ -1588,7 +1600,7 @@ impl<W: WindingNumber> Topology<W> {
     fn contours_for_positions(
         &self,
         inside: impl Fn(&W) -> bool,
-        positions: OutputSegVec<PositionedOutputSeg>,
+        positions: &OutputSegVec<PositionedOutputSeg>,
     ) -> Contours {
         // We walk contours in sweep-line order of their smallest point. This mostly ensures
         // that we visit outer contours before we visit their children. However, when the inner
@@ -1727,7 +1739,7 @@ impl<W: WindingNumber> Topology<W> {
                         seg_contour[seg.idx.0] = Some(loop_contour_idx);
                     }
                     ret.contours.push(Contour {
-                        path: self.segs_to_path(&segs[seg_idx..], &positions),
+                        path: self.segs_to_path(&segs[seg_idx..], positions),
                         parent: Some(contour_idx),
                         outer: !ret.contours[contour_idx.0].outer,
                     });
@@ -1746,7 +1758,7 @@ impl<W: WindingNumber> Topology<W> {
             for &seg in &segs {
                 seg_contour[seg.idx.0] = Some(contour_idx);
             }
-            ret.contours[contour_idx.0].path = self.segs_to_path(&segs, &positions);
+            ret.contours[contour_idx.0].path = self.segs_to_path(&segs, positions);
         }
 
         ret
@@ -2578,6 +2590,11 @@ impl<W: WindingNumber> Faces<W> {
         &self.windings[face]
     }
 
+    /// Where the output segments lie, as [`Topology::compute_positions`] places them.
+    pub fn positions(&self) -> &OutputSegVec<PositionedOutputSeg> {
+        &self.positions
+    }
+
     /// The face on the clockwise side of an output half-segment.
     pub fn clockwise(&self, idx: HalfOutputSegIdx) -> usize {
         self.sides[idx.idx][usize::from(!idx.first_half)]
@@ -3041,7 +3058,7 @@ mod tests {
         let faces = top.faces();
         assert_eq!(faces.count(), 3);
 
-        let chains = top.segment_chains(&faces, |idx| top.curves_along(idx).count() > 0);
+        let chains = top.segment_chains(faces.positions(), |idx| top.curves_along(idx).count() > 0);
         assert_eq!(chains.len(), 1);
         let points: Vec<_> = chains[0]
             .segments()
@@ -3067,7 +3084,7 @@ mod tests {
         arc.move_to((-50.0, 50.0));
         arc.curve_to((0.0, -20.0), (100.0, -20.0), (150.0, 50.0));
         let top = Topology::<i32>::from_paths_and_curves([], [(&arc, ())], 1e-6).unwrap();
-        let chains = top.segment_chains(&top.faces(), |_| true);
+        let chains = top.segment_chains(&top.compute_positions(), |_| true);
         assert_eq!(chains.len(), 1);
         let chain = if chains[0].elements()[0] == arc.elements()[0] {
             chains[0].clone()
