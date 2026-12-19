@@ -242,6 +242,11 @@ impl HalfOutputSegIdx {
         }
     }
 
+    /// The output segment this is half of.
+    pub fn segment(self) -> OutputSegIdx {
+        self.idx
+    }
+
     /// Do we point to the first half of the output segment?
     pub fn is_first_half(self) -> bool {
         self.first_half
