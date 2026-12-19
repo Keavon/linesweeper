@@ -123,6 +123,42 @@ impl std::fmt::Debug for Segments {
     }
 }
 
+/// The segment as a line if it runs straight from its start to its end, with every control point
+/// within `tolerance` of that line and within its span, so it and a line along the same stretch are
+/// seen as coincident. Controls within the span keep the curve from doubling back, in any order.
+fn straightened(seg: kurbo::PathSeg, tolerance: f64) -> kurbo::PathSeg {
+    let (start, end, controls) = match seg {
+        kurbo::PathSeg::Line(_) => return seg,
+        kurbo::PathSeg::Quad(quad) => (
+            quad.p0,
+            quad.p2,
+            arrayvec::ArrayVec::<kurbo::Point, 2>::from_iter([quad.p1]),
+        ),
+        kurbo::PathSeg::Cubic(cubic) => (
+            cubic.p0,
+            cubic.p3,
+            arrayvec::ArrayVec::from_iter([cubic.p1, cubic.p2]),
+        ),
+    };
+    let chord = end - start;
+    let chord_squared = chord.dot(chord);
+    if chord_squared == 0.0 || !chord_squared.is_finite() {
+        return seg;
+    }
+
+    let length = chord_squared.sqrt();
+
+    // Compared unnormalized, so a curve and its reverse are straightened alike
+    for control in controls {
+        let offset = control - start;
+        let along = offset.dot(chord);
+        if offset.cross(chord).abs() > tolerance * length || along < 0.0 || along > chord_squared {
+            return seg;
+        }
+    }
+    kurbo::PathSeg::Line(kurbo::Line::new(start, end))
+}
+
 fn cyclic_pairs<T>(xs: &[T]) -> impl Iterator<Item = (&T, &T)> {
     pairs(xs).chain(xs.last().zip(xs.first()))
 }
@@ -300,7 +336,7 @@ impl Segments {
     /// The path can contain multiple subpaths, and each of them must be closed.
     pub fn add_bez_path(&mut self, p: &BezPath) -> Result<(), NonClosedPath> {
         let old_len = self.segs.len();
-        self.add_path_without_updating_enter_exit(p, true)?;
+        self.add_path_without_updating_enter_exit(p, true, 0.0)?;
         self.update_enter_exit(old_len);
         Ok(())
     }
@@ -310,15 +346,17 @@ impl Segments {
     /// The path can contain multiple subpaths, and each of them may or may not be closed.
     pub fn add_non_closed_bez_path(&mut self, p: &BezPath) -> Result<(), NonClosedPath> {
         let old_len = self.segs.len();
-        self.add_path_without_updating_enter_exit(p, false)?;
+        self.add_path_without_updating_enter_exit(p, false, 0.0)?;
         self.update_enter_exit(old_len);
         Ok(())
     }
 
+    /// Adds the path's segments, turning those within `straighten_within` of a straight line into lines.
     pub(crate) fn add_path_without_updating_enter_exit(
         &mut self,
         p: &BezPath,
         must_be_closed: bool,
+        straighten_within: f64,
     ) -> Result<(), NonClosedPath> {
         let mut subpaths = Subpaths {
             inner: p.iter().peekable(),
@@ -326,6 +364,7 @@ impl Segments {
         while let Some(subpath) = subpaths.next() {
             let old_len = self.segs.len();
             for seg in kurbo::segments(subpath) {
+                let seg = straightened(seg, straighten_within);
                 let pieces = monotonic_pieces(seg);
                 for monotonic in pieces {
                     self.push_seg(monotonic.piece);

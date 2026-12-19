@@ -21,6 +21,10 @@ use crate::{
     },
 };
 
+/// How far, as a fraction of the sweep tolerance, a curve's control points may stray from its chord
+/// for it to be swept as a line: past rounding error, and far below what the sweep can resolve.
+const STRAIGHTEN_FRACTION: f64 = 0.01;
+
 /// An abstraction over winding numbers.
 ///
 /// The windings numbers of a set can just be represented by integers. But if
@@ -527,7 +531,7 @@ impl<W: WindingNumber> Topology<W> {
         let mut segments = Segments::default();
         let mut tag = Vec::new();
         for (p, t) in paths {
-            segments.add_path_without_updating_enter_exit(p, true)?;
+            segments.add_path_without_updating_enter_exit(p, true, eps * STRAIGHTEN_FRACTION)?;
             tag.resize(segments.len(), t);
         }
         segments.update_enter_exit(0);
@@ -555,12 +559,12 @@ impl<W: WindingNumber> Topology<W> {
         let mut segments = Segments::default();
         let mut tag = Vec::new();
         for (p, t) in paths {
-            segments.add_path_without_updating_enter_exit(p, true)?;
+            segments.add_path_without_updating_enter_exit(p, true, eps * STRAIGHTEN_FRACTION)?;
             tag.resize(segments.len(), t);
         }
         let mut curve = vec![false; segments.len()];
         for (p, t) in curves {
-            segments.add_path_without_updating_enter_exit(p, false)?;
+            segments.add_path_without_updating_enter_exit(p, false, eps * STRAIGHTEN_FRACTION)?;
             tag.resize(segments.len(), t);
         }
         curve.resize(segments.len(), true);
