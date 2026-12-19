@@ -1236,9 +1236,10 @@ fn intersect_cubics_rec(
         // boxes.
         let b0 = Shape::bounding_box(&c0);
         let b1 = Shape::bounding_box(&c1);
-        let order = if b1.min_x() >= b0.max_x() + ish_tolerance {
+        // Comparing the gaps themselves stays exact where adding the tolerance would round away
+        let order = if b1.min_x() - b0.max_x() >= ish_tolerance {
             Order::Left
-        } else if b0.min_x() >= b1.max_x() + ish_tolerance {
+        } else if b0.min_x() - b1.max_x() >= ish_tolerance {
             Order::Right
         } else {
             Order::Ish
@@ -1570,9 +1571,10 @@ fn separated_by_hulls(c0: CubicBez, c1: CubicBez, tolerance: f64) -> Option<Orde
         )
     };
     let ((min0, max0), (min1, max1)) = (x_range(c0), x_range(c1));
-    if min1 >= max0 + tolerance {
+    // Comparing the gaps themselves stays exact where adding the tolerance would round away
+    if min1 - max0 > tolerance {
         Some(Order::Left)
-    } else if min0 >= max1 + tolerance {
+    } else if min0 - max1 > tolerance {
         Some(Order::Right)
     } else {
         None
