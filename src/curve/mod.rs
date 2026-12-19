@@ -1559,6 +1559,26 @@ pub fn intersect_cubics(
     )
 }
 
+/// The order of two curves if the x ranges of their control points are at least
+/// `tolerance` apart, in which case the curves themselves are too.
+fn separated_by_hulls(c0: CubicBez, c1: CubicBez, tolerance: f64) -> Option<Order> {
+    let x_range = |c: CubicBez| {
+        let xs = [c.p0.x, c.p1.x, c.p2.x, c.p3.x];
+        (
+            xs.into_iter().fold(f64::INFINITY, f64::min),
+            xs.into_iter().fold(f64::NEG_INFINITY, f64::max),
+        )
+    };
+    let ((min0, max0), (min1, max1)) = (x_range(c0), x_range(c1));
+    if min1 >= max0 + tolerance {
+        Some(Order::Left)
+    } else if min0 >= max1 + tolerance {
+        Some(Order::Right)
+    } else {
+        None
+    }
+}
+
 /// A version of [intersect_cubics] that uses a precomputed almost-horizontal
 /// decomposition.
 ///
@@ -1576,7 +1596,13 @@ pub fn intersect_cubics_with_precomputed_decomp(
     let y1 = c0.p3.y.min(c1.p3.y);
 
     let mut ret = CurveOrder::new(y0);
-    if y0 < y1 {
+    if y0 < y1
+        && let Some(order) = separated_by_hulls(c0, c1, ish_tolerance)
+    {
+        // Each curve lies within the hull of its control points, so curves whose hulls are
+        // apart in x keep their order all the way along, without solving for any crossing.
+        ret.push(y1, order, MetricsStatus::default());
+    } else if y0 < y1 {
         let c0_div = c0_div
             .pieces
             .iter()
